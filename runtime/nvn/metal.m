@@ -1088,6 +1088,8 @@ void backend_present(NvnTexture *t) {
     rt_frame_limit_wait(refresh_hz);
     extern void input_frame(uint64_t frame);
     input_frame(total_frames);
+    extern void achievements_frame(uint64_t frame);  // (runtime/achievements.c)
+    achievements_frame(total_frames);
     static long slow_ms = -1;  // EOWRECOMP_SLOW_FRAME_MS=<ms>: sleep per presented frame (simulate a slow machine)
     if (slow_ms < 0) slow_ms = getenv("EOWRECOMP_SLOW_FRAME_MS") ? atol(getenv("EOWRECOMP_SLOW_FRAME_MS")) : 0;
     if (slow_ms > 0 && total_frames > 2600) usleep((useconds_t)slow_ms * 1000);

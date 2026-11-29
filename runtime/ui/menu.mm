@@ -8,6 +8,8 @@
 #include <SDL3/SDL.h>
 #include <math.h>
 #include <pthread.h>
+#include <float.h>
+#include <time.h>
 #include <atomic>
 #include <vector>
 
@@ -25,6 +27,7 @@ extern "C" bool vk_imgui_backend_init(void);  // runtime/nvn/vulkan/imgui_glue.c
 extern "C" {
 #include "../hle.h"
 #include "../settings.h"
+#include "../achievements.h"
 #include "../cheats.h"
 #include "touch.h"
 #include "menu.h"
@@ -594,6 +597,100 @@ static void tab_cheats(void) {
     opt_end();
 }
 
+// Achievements (runtime/achievements.c): every achievement, unlocked ones first lit, with when. Started from
+// RecompLauncher they're also in its Achievements tab (and on the player's profile); this list is for everyone.
+static void ach_badge(ImDrawList *dl, ImVec2 c, float r, bool lit) {  // a round badge with a star (our own icon)
+    ImU32 rim = lit ? IM_COL32(236, 194, 84, 255) : IM_COL32(110, 110, 110, 255);
+    ImU32 fill = lit ? IM_COL32(64, 92, 72, 255) : IM_COL32(48, 48, 48, 255);
+    dl->AddCircleFilled(c, r, fill, 32);
+    dl->AddCircle(c, r, rim, 32, r * 0.12f);
+    ImVec2 pts[10];
+    for (int k = 0; k < 10; k++) {
+        float a = -1.5707963f + k * 0.6283185f, rr = (k & 1) ? r * 0.27f : r * 0.62f;
+        pts[k] = ImVec2(c.x + cosf(a) * rr, c.y + sinf(a) * rr);
+    }
+    dl->AddConcavePolyFilled(pts, 10, lit ? IM_COL32(236, 194, 84, 255) : IM_COL32(120, 120, 120, 255));
+}
+
+static void tab_achievements(float scale) {
+    int n = achievements_count(), got = 0, total = 0, pts = 0, max_pts = 0;
+    for (int i = 0; i < n; i++) {
+        AchInfo a;
+        if (!achievements_get(i, &a) || !a.tracked) continue;
+        total++, max_pts += a.points;
+        if (a.unlocked) got++, pts += a.points;
+    }
+    header("Achievements");
+    ImGui::Text("%d of %d unlocked, %d of %d points", got, total, pts, max_pts);
+    hint(rl_connected() ? "Started from RecompLauncher: unlocks also go to its Achievements tab."
+                        : "Unlocks are kept with your saves. Start TriRod from RecompLauncher to add them to your profile.");
+    ImGui::Spacing();
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    float lh = ImGui::GetTextLineHeight(), r = 26 * scale;
+    float row = (2 * r > 2 * lh ? 2 * r : 2 * lh) + 18 * scale;  // (title and description, or the badge)
+    for (int pass = 0; pass < 2; pass++)  // (unlocked first)
+        for (int i = 0; i < n; i++) {
+            AchInfo a;
+            if (!achievements_get(i, &a) || !a.tracked || (pass == 0) != (a.unlocked != 0)) continue;
+            ImGui::PushID(i);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float w = ImGui::GetContentRegionAvail().x;
+            ImGui::InvisibleButton("##a", ImVec2(w, row), ImGuiButtonFlags_EnableNav);  // (the controller scrolls the list)
+            if (ImGui::IsItemFocused()) dl->AddRectFilled(p, ImVec2(p.x + w, p.y + row), IM_COL32(255, 255, 255, 18), 8 * scale);
+            ach_badge(dl, ImVec2(p.x + r + 6 * scale, p.y + row / 2), r, a.unlocked != 0);
+            float tx = p.x + 2 * r + 24 * scale;
+            ImU32 tc = a.unlocked ? IM_COL32(236, 230, 214, 255) : IM_COL32(150, 150, 150, 255);
+            dl->AddText(ImVec2(tx, p.y + 8 * scale), tc, a.title);
+            char right[64];
+            if (a.unlocked) {
+                time_t t = (time_t)a.unlocked;
+                struct tm tmv;
+#ifdef _WIN32
+                localtime_s(&tmv, &t);
+#else
+                localtime_r(&t, &tmv);
+#endif
+                char d[32];
+                strftime(d, sizeof d, "%Y-%m-%d", &tmv);
+                snprintf(right, sizeof right, "%d pts  %s", a.points, d);
+            } else snprintf(right, sizeof right, "%d pts", a.points);
+            ImVec2 rs = ImGui::CalcTextSize(right);
+            dl->AddText(ImVec2(p.x + w - rs.x - 8 * scale, p.y + 8 * scale), tc, right);
+            dl->AddText(ImVec2(tx, p.y + 8 * scale + lh), IM_COL32(150, 150, 150, 255), a.description);
+            ImGui::PopID();
+        }
+}
+
+// The unlock toast (runtime/achievements.c achievements_toast: not drawn when RecompLauncher shows its own): a dark
+// rounded bar at the bottom centre, like a console's - the badge, "Achievement unlocked", the points and the title.
+// It slides up and fades in, then fades out at the end of its few seconds.
+static void ach_toast(ImGuiIO &io, float scale, const AchInfo &a, float age) {
+    const float in = 0.35f, out = 0.45f, life = 6.0f;
+    float k = age < in ? age / in : 1.0f, fade = age > life - out ? (life - age) / out : 1.0f;
+    if (fade < 0) fade = 0;
+    float ease = 1 - (1 - k) * (1 - k) * (1 - k), alpha = (k < 1 ? k : 1) * fade;
+    ImFont *font = ImGui::GetFont();
+    float big = ImGui::GetFontSize(), small = big * 0.72f;
+    char line2[200];
+    snprintf(line2, sizeof line2, "%d pts  -  %s", a.points, a.title);
+    float tw = font->CalcTextSizeA(big, FLT_MAX, 0, line2).x, cw = font->CalcTextSizeA(small, FLT_MAX, 0, "Achievement unlocked").x;
+    float h = 96 * scale, r = 34 * scale, pad = 18 * scale;
+    float w = pad + 2 * r + pad + (tw > cw ? tw : cw) + 2 * pad;
+    // (above the game's own button prompts, which sit at the bottom centre: "B Place  A Toss")
+    float lift = 150 * scale;
+    float x = (io.DisplaySize.x - w) / 2, y = io.DisplaySize.y - h - lift + (1 - ease) * (h + lift);
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    auto A = [&](int c) { return (ImU32)((c & 0x00ffffff) | ((ImU32)(((c >> 24) & 0xff) * alpha) << 24)); };
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), A(0xe6181c1a), h / 2);
+    dl->AddRect(ImVec2(x, y), ImVec2(x + w, y + h), A(0x8054c2ec), h / 2, 0, 2 * scale);  // (the menu's gold, faint)
+    ImVec2 c(x + pad + r, y + h / 2);
+    if (alpha > 0.99f) ach_badge(dl, c, r, true);
+    else dl->AddCircleFilled(c, r, A(0xff54c2ec), 32);
+    float tx = x + pad + 2 * r + pad;
+    dl->AddText(font, small, ImVec2(tx, y + h / 2 - small - 2 * scale), A(0xffb8c4bf), "Achievement unlocked");
+    dl->AddText(font, big, ImVec2(tx, y + h / 2 + 1 * scale), A(0xfff2ece0), line2);
+}
+
 // Quit: back to the start screen (in game: the game reboots to it) or out to the desktop. Each asks first (progress
 // since the last save is lost); B / Esc or Cancel backs out.
 extern "C" void rt_request_reboot(int kind);  // runtime/main.c (RT_REBOOT_TITLE = 2: the start screen)
@@ -738,10 +835,11 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
     Tab tabs[11];
     int ntabs = 0;
     if (prelaunch) tabs[ntabs++] = {"Prelaunch", -1, true};
-    static const char *names[] = {"Video", "Audio", "", "", "", "", "", "Cheats", "Controls", "Quit"};
-    static const int order[] = {8, 0, 1, 7, 9};  // Controls, Video, Audio, Cheats, Quit (ids as in LAS Recomp: test hooks)
-    for (int i : order)  // (Cheats, Quit: in game only - the start screen has its own QUIT)
-        if ((i != 9 && i != 7) || !prelaunch) tabs[ntabs++] = {names[i], i, true};
+    static const char *names[] = {"Video", "Audio", "", "", "", "", "Achievements", "Cheats", "Controls", "Quit"};
+    static const int order[] = {8, 0, 1, 7, 6, 9};  // Controls, Video, Audio, Cheats, Achievements, Quit (ids as in LAS
+                                                    // Recomp: test hooks)
+    for (int i : order)  // (Cheats, Achievements, Quit: in game only - the start screen has its own QUIT)
+        if ((i != 9 && i != 7 && i != 6) || !prelaunch) tabs[ntabs++] = {names[i], i, true};
     int cur = 0;  // g_tab / g_tab_request hold ids
     for (int i = 0; i < ntabs; i++) if (tabs[i].id == g_tab) cur = i;
     if (!tabs[cur].on) cur = 0;
@@ -818,6 +916,7 @@ static void tabs_body(float scale, bool in_game, void (*prelaunch)(float)) {
                 case -1: prelaunch(scale); break;
                 case 0: tab_display(); break;
                 case 1: tab_audio(); break;
+                case 6: tab_achievements(scale); break;
                 case 7: tab_cheats(); break;
                 case 8: tab_about(); break;
                 case 9: tab_quit(scale, in_game); break;
@@ -855,7 +954,10 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
     bool open = g_open.load();
     bool kbd = g_kbd.load() == 1;
     bool prog = g_prog_on.load();
-    if (!open && !kbd && !prog && !g_settings.show_fps && !touch_visible()) {
+    AchInfo toast_ach;  // (an achievement just unlocked: RecompLauncher shows its own instead)
+    float toast_age = 0;
+    bool toast = achievements_toast(&toast_ach, &toast_age);
+    if (!open && !kbd && !prog && !g_settings.show_fps && !touch_visible() && !toast) {
         if (g_inited) { pthread_mutex_lock(&q_lock); q_events.clear(); pthread_mutex_unlock(&q_lock); }
         return;
     }
@@ -908,6 +1010,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
         ImGui::Text("%.0f fps", io.Framerate);
         ImGui::End();
     }
+
+    if (toast) ach_toast(io, scale, toast_ach, toast_age);
 
     if (prog) {
         char title[160], detail[320];

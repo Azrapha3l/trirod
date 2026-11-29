@@ -144,3 +144,18 @@ BUILD_PATCHES['9f221e1afa65ba54'] = _cheat_sites(
      (0x700222af6c, 4), (0x70025ae0d4, 4)],
     0x700222b31c,
     0x700214b2d8)
+
+
+# ---- achievements (runtime/achievements.c)
+#
+# The game keeps its save data in an object laid out exactly like main.bin (header "S4", then chunks Lc, Pl, Cp, Fg,
+# ...): its constructor (v1.0.0 f_700182a0f0, v1.1.0 f_700186cb80) writes every chunk header at the file's offsets (the
+# Fg header at +0x610, as in the file). The patch reports the object to the runtime at the prologue's last instruction,
+# before anything is written.
+def _save_image(gen, a):
+    expect(gen, a, 0x910043fd)  # add x29, sp, #0x10
+    return '{ c->x[29] = c->sp + 0x10ull; rt_save_image(c->x[0]); }'
+
+
+BUILD_PATCHES['a581406bc9858651'][0x700182a10c] = _save_image
+BUILD_PATCHES['9f221e1afa65ba54'][0x700186cb9c] = _save_image

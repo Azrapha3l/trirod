@@ -1,0 +1,61 @@
+id,event,title,description,points,type,category,condition,note
+1,meet_tri,A Rift in Hyrule,Escape Hyrule Castle and get the Tri Rod from Tri.,5,progression,Story & Dungeon Progression,flag:EventUseCopyRod|flag:PartnerAppear,Tri gives Zelda the Tri Rod (EventUseCopyRod; PartnerAppear is cleared again later in the game)
+2,suthorn_ruins,Stillness Shattered,Clear the Suthorn Ruins.,10,progression,Story & Dungeon Progression,flag:EventTestBossDead|flag:L001BossDead,Suthorn Ruins sets EventTestBossDead (set on the test saves with Suthorn done; L001BossDead is not)
+3,gerudo_sanctum,Sands of Time,Restore the Gerudo Sanctum and rescue the Gerudo people.,25,progression,Story & Dungeon Progression,flag:EvD_BossDead|flag:L003BossDead,
+4,jabul_ruins,Tides of Harmony,Resolve the Zora dispute and clear the Jabul Ruins.,25,progression,Story & Dungeon Progression,flag:EvB_AreaBBossDead|flag:L002BossDead,Jabul Ruins sets EvB_AreaBBossDead (set on the test saves with Jabul done; L002BossDead is not)
+5,eldin_temple,Flames of the Peak,Calm Eldin Volcano and clear the Eldin Temple.,25,progression,Story & Dungeon Progression,flag:volcano_AreaBBoss|flag:L004BossDead,Both set on the test saves with Eldin Temple done
+6,lanayru_temple,Chills of the Summit,Clear the Lanayru Temple atop Holy Mount Lanayru.,25,progression,Story & Dungeon Progression,flag:Snowmountain_AreaBBoss|flag:L006BossDead,
+7,faron_temple,Whispers in the Canopy,Clear the Faron Temple in the Faron Wetlands.,25,progression,Story & Dungeon Progression,flag:EvF_BossDead|flag:L005BossDead,
+8,hyrule_castle,Echoes of the Past,Defeat the impostor in Hyrule Castle and rescue the king.,25,progression,Story & Dungeon Progression,flag:LCastleBossDead,
+9,beat_null,Null and Void,Defeat Null and restore balance to Hyrule.,50,win,Story & Dungeon Progression,flag:EventEnding,
+10,first_echo,Imitation Game,Learn your first Echo.,5,progression,Echoes & Tri's Power,echoes>=1,
+11,echoes_25,Budding Mimic,Learn 25 different Echoes.,10,,Echoes & Tri's Power,echoes>=25,
+12,echoes_65,Walking Encyclopedia,Learn 65 different Echoes.,25,,Echoes & Tri's Power,echoes>=65,
+13,all_echoes,Master of Mimicry,Learn every Echo in the game.,50,,Echoes & Tri's Power,all_echoes,
+14,tri_max_level,Tri-Force of Friendship,Raise Tri to the maximum level.,50,,Echoes & Tri's Power,,Excluded: Tri's level isn't found in the save data yet
+15,bed_echoes,Interior Designer,"Learn the Old Bed, Soft Bed and Zelda's Bed Echoes.",10,,Echoes & Tri's Power,echo:Bed&echo:BedMedium&echo:BedZelda,
+16,rock_echoes,Heavy Lifter,"Learn the Boulder, Rock and Snowball Echoes.",10,,Echoes & Tri's Power,echo:RockCave&echo:RockSolid&echo:SnowBall,"The game has no ""Heavy Rock"" Echo: Rock instead"
+17,monster_echoes_30,Monster Tamer,Learn 30 different monster Echoes.,10,,Echoes & Tri's Power,monster_echoes>=30,
+18,lynel_echo,Apex Summoner,Learn the Lynel Echo.,25,,Echoes & Tri's Power,echo:Lynel,
+19,glide_10s,Air Superiority,Glide using a Flying Tile or Keese Echo for 10+ seconds.,10,,Echoes & Tri's Power,,"Excluded: needs the player's movement, not saved"
+20,bed_bridge,Bridge Builder,Stack or align 5+ Old Beds in a row to cross a gap.,5,,Echoes & Tri's Power,,"Excluded: needs the placed Echoes' positions, not saved"
+21,bind_reverse,Remote Control,Learn Bind and Reverse Bond.,5,,Echoes & Tri's Power,flag:SyncRodReverseModal_Clear,
+22,swordfighter,Borrowed Blade,Gain Swordfighter Form.,5,progression,Swordfighter Form & Equipment,flag:Ev_ChangeLink,Ev_ChangeLink: the event that gives Swordfighter Form
+23,sword_lv3,Sharp Edge,Upgrade the Sword of Might to Level 3.,10,,Swordfighter Form & Equipment,upgrades:0x40,
+24,bow_lv3,Deadeye,Upgrade the Bow of Might to Level 3.,10,,Swordfighter Form & Equipment,upgrades:0x200,
+25,bombs_lv3,Demolition Expert,Upgrade the Bombs of Might to Level 3.,10,,Swordfighter Form & Equipment,upgrades:0x1000,
+26,all_lv3,Forge Master,"Fully upgrade the Sword, Bow and Bombs of Might.",25,,Swordfighter Form & Equipment,upgrades:0x1240,
+27,energy_max,Boundless Energy,Upgrade the Swordfighter energy gauge to its maximum.,25,,Swordfighter Form & Equipment,upgrades:0x8000,
+28,first_automaton,Clockwork Apprentice,Have Dampé build your first automaton.,5,,Swordfighter Form & Equipment,flag:MachineCreateFirst,
+29,all_automatons,Clockwork Army,Have Dampé build all 6 automatons.,25,,Swordfighter Form & Equipment,,Excluded: the automatons built aren't found in the save data yet
+30,all_outfits,Fashionista of Hyrule,Collect every outfit.,10,,Swordfighter Form & Equipment,,Excluded: outfits aren't found in the save data yet
+31,all_accessories,Accessory Hoarder,Obtain every accessory.,10,,Swordfighter Form & Equipment,,Excluded: accessories aren't found in the save data yet
+32,first_heart,A Little More Heart,Complete a Heart Container from Pieces of Heart.,5,,Exploration & Collectibles,heart_pieces>=4,
+33,max_hearts,Heart of a Heroine,Reach 20 hearts.,50,,Exploration & Collectibles,max_hearts>=20,
+34,might_50,Crystal Hunter,Collect 50 Might Crystals.,10,,Exploration & Collectibles,,Excluded: the Might Crystals found aren't a field of the save: v1.0.0 f_7002312350 counts a 150-bit set the game builds while it runs (no 150-entry array in any chunk of a v1.1.0 save)
+35,might_150,Crystal Clear,Collect all 150 Might Crystals.,50,,Exploration & Collectibles,,Excluded: the Might Crystals found aren't a field of the save: v1.0.0 f_7002312350 counts a 150-bit set the game builds while it runs (no 150-entry array in any chunk of a v1.1.0 save)
+36,first_stamp,Stamp Enthusiast,Stamp your first Stamp Stand.,5,,Exploration & Collectibles,stamps>=1,
+37,all_stamps,Stamp Rally Champion,Find and stamp all 25 Stamp Stands across Hyrule.,25,,Exploration & Collectibles,stamps>=25,
+38,first_smoothie,Taste Tester,Make your first smoothie.,5,,Exploration & Collectibles,flag:Smoothie001,Smoothie001 / Smoothie010 / Smoothie030 / SmoothieComplete: milestones of the smoothie list (flag names)
+39,all_smoothies,Smoothie Sommelier,Discover every smoothie recipe.,25,,Exploration & Collectibles,flag:SmoothieComplete,
+40,fairy_slots,Fairy Godmother,Unlock all of the Great Fairy's accessory slots.,10,,Exploration & Collectibles,,Excluded: the accessory slots aren't found in the save data yet
+41,full_map,Master Cartographer,Clear the fog across the entire Hyrule map.,10,,Exploration & Collectibles,,Excluded: the map's fog (maps.bin) isn't decoded
+42,all_waypoints,Wayfarer,Activate every waypoint across Hyrule.,10,,Exploration & Collectibles,all_waypoints,"The overworld's waypoints, from ui/UiWarpSet.gsheet (44 in v1.1.0: the Field list without its Test entries)"
+43,own_horse,Giddy Up,Get your own horse at Hyrule Ranch.,5,,"Side Quests, Minigames & Challenges",,Excluded: no flag found for owning a horse
+44,flag_race,Equestrian Ace,Win the fastest reward in every Flag Race course.,10,,"Side Quests, Minigames & Challenges",flag:HorseRaceEasyFastest&flag:HorseRaceNormalFastest&flag:HorseRaceHardFastest,HorseRace*Fastest flags (3 courses)
+45,mango_first,Mango Novice,Complete your first Tough Mango Harvesting run.,5,,"Side Quests, Minigames & Challenges",,Excluded: the minigame's results aren't found in the save data yet
+46,mango_best,Mango Maniac,Reach the highest rank in Tough Mango Harvesting.,10,,"Side Quests, Minigames & Challenges",,Excluded: the minigame's results aren't found in the save data yet
+47,acorns_all,Acorn Collector,Get the top rank in every Acorn Gathering challenge.,10,,"Side Quests, Minigames & Challenges",flag:PickUpAconsRankA_00&flag:PickUpAconsRankA_01&flag:PickUpAconsRankA_02&flag:PickUpAconsRankA_03&flag:PickUpAconsRankA_04,Rank A flags of datasheets/PickUpAcornsStageData.gsheet (5 stages)
+48,dojo_first,Dojo Initiate,Complete your first training at the Slumber Dojo.,5,,"Side Quests, Minigames & Challenges",,"Excluded: BattleChallengeUnlockNN (the dojo table's flags) mark trainings opened, not cleared; results not found"
+49,dojo_all,Slumber Dojo Master,Complete every training at the Slumber Dojo.,25,,"Side Quests, Minigames & Challenges",,"Excluded: BattleChallengeUnlockNN (the dojo table's flags) mark trainings opened, not cleared; results not found"
+50,dojo_final,Sweet Dreams,Beat the Slumber Dojo's final training within the target time.,10,,"Side Quests, Minigames & Challenges",,Excluded: the dojo's times aren't found in the save data
+51,quests_25,Good Samaritan,Complete 25 side quests.,10,,"Side Quests, Minigames & Challenges",,Excluded: the Qt chunk (quest states) isn't decoded
+52,all_quests,Friend to All,Complete every side quest in Hyrule.,25,,"Side Quests, Minigames & Challenges",,Excluded: the Qt chunk (quest states) isn't decoded
+53,pacifist,Pacifist Run,Clear a dungeon without entering Swordfighter Form once.,10,,"Combat, Feats & Secret Achievements",,"Excluded: needs a record of every Swordfighter use inside a dungeon, not saved"
+54,untouchable,Untouchable,Defeat any major boss without taking damage.,25,,"Combat, Feats & Secret Achievements",,"Excluded: needs the boss fight's damage, not saved"
+55,cucco_revenge,Cucco's Revenge,Provoke Cuccos until a flock attacks you.,5,,"Combat, Feats & Secret Achievements",,Excluded: the flock attack isn't saved
+56,cat_whisperer,Cat Whisperer,Talk to 10 different cats while wearing the Cat Clothes.,5,,"Combat, Feats & Secret Achievements",,Excluded: talking to cats isn't saved
+57,heavy_sleeper,Heavy Sleeper,Recover full health by sleeping in a summoned bed mid-battle.,5,,"Combat, Feats & Secret Achievements",,"Excluded: needs the battle state, not saved"
+58,high_altitude,High Altitude,Reach the highest peaks of both Holy Mount Lanayru and Eldin Volcano.,10,,"Combat, Feats & Secret Achievements",,"Excluded: needs the player's position, not saved"
+59,rupees_1000,Rupee Tycoon,"Hold 1,000 or more Rupees at once.",5,,"Combat, Feats & Secret Achievements",rupees>=1000,
+60,all_achievements,Hero of Echoes,Unlock every other achievement.,50,,"Combat, Feats & Secret Achievements",all_others,

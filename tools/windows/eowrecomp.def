@@ -10,3 +10,4 @@ EXPORTS
     g_fnprof DATA
     rt_cheat_trace
     g_cheats DATA
+    rt_save_image

@@ -3,6 +3,40 @@
 Atualizado: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
 D24S8 mapped to D32S8; tested on NVIDIA only, not committed). Before: 2026-11-27 (v0.4.3: RTX 5060 device loss in the Jabu-Jabu splash fixed - GLSL EXIT returns, tested in game. Before: player reports: update NSP without its base now explained instead of "prod.keys: check failed"; Chinese text fixed (zh-Hans / zh-Hant codes, per-type shared fonts), tested in game; launcher wording. Before: RecompLauncher support: `recomplauncher.json`, launcher `--prepare` / `--play`, `trbuild --keys`; checked outside RecompLauncher only. Optional cheats: health and Hero Power tested in game; GPL black screen found and fixed in the scratch test; cache identity, ShaderPrep progress, in-game preparation after a GPU change; waiting for the user's in-game confirmation).
 
+## Achievements (2026-11-29): working in game (Vulkan; v1.0.0 and v1.1.0), not committed
+
+Achievements read from the game's own save data, reported to RecompLauncher (Recomp Achievements, `events` list).
+Details, measured save layout, protocol and test method: `docs/ACHIEVEMENTS.md`.
+- Code: `tools/patches.py` `_save_image` (save-data object hook, both builds; `rt_save_image` in `runtime/cpu.h` and
+  `tools/windows/eowrecomp.def`), `runtime/achievements.c` (conditions, per-object false -> true rule, load grace,
+  `<save>/achievements.txt`, `EOWRECOMP_ACH_TRACE`, `EOWRECOMP_ACH_TEST`), `runtime/achievements_rl.c` (RL_SESSION
+  channel on its own thread), `runtime/ui/menu.mm` (F1 Achievements tab, unlock toast), `runtime/services/fs.c` (save
+  read/write hook), `device.c` / `metal.m` (per-frame call), Makefile (TRIROD_VERSION for the hello).
+- Table: `tools/achievements.csv` -> `python tools/achievements.py` -> `achievements/trirod-achievements.json` +
+  `runtime/achievements_table.h`. 36 tracked (655 points), 24 excluded (reasons in the CSV's note column).
+- Tested (hidden scripted runs, scratch cache/save/settings): loading the user's v1.1.0 save fires nothing, every
+  condition's value matches the save (66 echoes / 44 monsters, 742 rupees, 8 stamps, Suthorn / Jabul / Eldin done);
+  a new game with `EOWRECOMP_ACH_TEST=flag:EvAreaA016` unlocks at frame 1350 when the prologue sets that flag, the
+  fake launcher receives hello / casual / save_loaded / event, the toast shows; the F1 tab renders.
+- Channel on its own thread (a blocking write froze the game with a test pipe server that didn't read). The earlier
+  "no lines" was the PowerShell test server: with `tools/fake_recomplauncher.c` (C, overlapped pipe) the game sends
+  hello / casual / event in game, and `tools/test_achievements_rl.c` passes (order, quiet, 2000 calls in < 1 ms).
+- Toast: a console-style bar (badge, "Achievement unlocked", points and title), above the game's button prompts,
+  unlocks shown in turn for 6 s each; not drawn once RecompLauncher sends `quiet` (verified: no toast in the window
+  shots around the unlock, the launcher got the event). Vulkan now honours `EOWRECOMP_HOST_INPUT` `frame:shot:<name>`
+  window shots, as Metal did.
+- v1.0.0: a test install built from the base NSP alone (`D:\Games\EoW-v100`, main a581406bc9858651): the hook is in
+  its generated code, 1624 flags and all 36 conditions resolve, a new game unlocks the test achievement (frame 2430),
+  the fake launcher gets hello / casual / event, and the toast shows (`docs/screenshots/07_achievement_toast.jpg` is
+  v1.1.0's, above the button prompts).
+- Might Crystals: not in the save as such (no 150-entry array in any chunk): excluded. The rest of the `Fg` chunk is
+  mapped (event variables, message flags, room flags, map sensors): `docs/ACHIEVEMENTS.md`.
+- Not tested: Metal, a real RecompLauncher, real achievements unlocking in normal play (only the test condition), the
+  list's `console` value (format 1 has no Switch; ask RecompLauncher).
+- **What the user should test:** play a while (new game or a save) and watch for the toast on real achievements (first
+  echo, stamps, rupees...); F1 > Achievements; the same started from RecompLauncher once TriRod is listed there.
+- Not found yet: Might Crystals, Tri's level, quests (Qt), dojo results, automatons, outfits, accessories.
+
 ## AMD RX 9070: ShaderPrep out of memory (2026-11-29); tested on NVIDIA, not committed
 
 - **Report:** Trirod-ShaderPrep on an RX 9070 stopped at programs 85/87, pipelines 130/151 for 10 minutes, then the

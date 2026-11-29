@@ -212,6 +212,10 @@ $(B)/rt/gamebuild.o: $(GAMELIB_SRCS) $(GAMEBUILD_SRCS) Makefile
 $(B)/rt/gamebuild.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"' -DGAMEBUILD_ID='"$(GAMEBUILD_ID)"' -DGAMELIB_CFLAGS='"$(strip $(filter-out -Iruntime,$(GAME_CODE_FLAGS)))"' \
                                 -DGAMELIB_SHARED='"$(GAMELIB_SHARED)"'
 
+# RecompLauncher's achievement channel says which TriRod version is talking (its "hello")
+$(B)/rt/achievements_rl.o: runtime/ui/launcher.mm
+$(B)/rt/achievements_rl.o: RTFLAGS += -DTRIROD_VERSION='"$(TRIROD_VERSION)"'
+
 $(B)/rt/%.o: runtime/%.c $(RT_HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(RTFLAGS) -c $< -o $@

@@ -984,7 +984,13 @@ void backend_present(NvnTexture *t) {
         static long win_shot = -1;
         if (win_shot < 0) win_shot = getenv("EOWRECOMP_WINDOW_SHOT") ? atol(getenv("EOWRECOMP_WINDOW_SHOT")) : 0;
         bool shot = win_shot && (long)total_frames + 1 == win_shot;
-        vk_frame_end(shot ? getenv("EOWRECOMP_SHOT_PATH") ? getenv("EOWRECOMP_SHOT_PATH") : "build/window.png" : NULL);
+        // test hooks (EOWRECOMP_HOST_INPUT "frame:shot:<name>", runtime/hle/input.c): save this frame's window there too,
+        // as the Metal backend does
+        extern char g_window_shot_request[256];
+        char requested[256] = "";
+        if (!shot && g_window_shot_request[0]) memcpy(requested, g_window_shot_request, sizeof requested), g_window_shot_request[0] = 0;
+        vk_frame_end(shot ? getenv("EOWRECOMP_SHOT_PATH") ? getenv("EOWRECOMP_SHOT_PATH") : "build/window.png"
+                          : requested[0] ? requested : NULL);
         if (shot && getenv("EOWRECOMP_EXIT_AFTER_SHOT")) {
             vk_pipeline_cache_save();  // (test runs keep their caches and recipes: cold / warm comparisons)
             fflush(stderr);
@@ -1004,6 +1010,8 @@ void backend_present(NvnTexture *t) {
     vk_pace_frame();  // (exec.c: the game's 30 fps mode when frames don't fit 60)
     extern void input_frame(uint64_t frame);
     input_frame(total_frames);
+    extern void achievements_frame(uint64_t frame);  // (runtime/achievements.c)
+    achievements_frame(total_frames);
     static long slow_ms = -1;
     if (slow_ms < 0) slow_ms = getenv("EOWRECOMP_SLOW_FRAME_MS") ? atol(getenv("EOWRECOMP_SLOW_FRAME_MS")) : 0;
     static long slow_until = -1;  // EOWRECOMP_SLOW_FRAME_UNTIL=<frame>: the stall ends there (frame pacing recovery tests)

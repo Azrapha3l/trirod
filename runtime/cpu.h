@@ -97,6 +97,9 @@ RT_API void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0);
 enum { CHEAT_RUPEES = 1u, CHEAT_HEALTH = 2u, CHEAT_ENERGY = 4u, CHEAT_MIGHT = 8u, CHEAT_TRACE = 0x80000000u };
 RT_API extern volatile uint32_t g_cheats;
 RT_API void rt_cheat_trace(uint64_t site, uint64_t obj, double old, double computed, double stored);
+// Achievements (runtime/achievements.c): the game's save-data object, at its constructor (tools/patches.py). The
+// object holds the save file's image (main.bin) and the game updates it as it plays.
+RT_API void rt_save_image(uint64_t obj);
 // Generated functions take their Cpu as `Cpu *CPU_RESTRICT c`: guest memory never overlaps the host's Cpu, so stores
 // to guest memory don't make the compiler reload guest registers.
 #define CPU_RESTRICT __restrict

@@ -1,0 +1,272 @@
+{
+  "format": 1,
+  "game": "trirod",
+  "source": "events",
+  "console": "switch",
+  "versions": ">=0.5.0",
+  "achievements": [
+    {
+      "id": 1,
+      "title": "A Rift in Hyrule",
+      "description": "Escape Hyrule Castle and get the Tri Rod from Tri.",
+      "points": 5,
+      "type": "progression",
+      "event": "meet_tri"
+    },
+    {
+      "id": 2,
+      "title": "Stillness Shattered",
+      "description": "Clear the Suthorn Ruins.",
+      "points": 10,
+      "type": "progression",
+      "event": "suthorn_ruins"
+    },
+    {
+      "id": 3,
+      "title": "Sands of Time",
+      "description": "Restore the Gerudo Sanctum and rescue the Gerudo people.",
+      "points": 25,
+      "type": "progression",
+      "event": "gerudo_sanctum"
+    },
+    {
+      "id": 4,
+      "title": "Tides of Harmony",
+      "description": "Resolve the Zora dispute and clear the Jabul Ruins.",
+      "points": 25,
+      "type": "progression",
+      "event": "jabul_ruins"
+    },
+    {
+      "id": 5,
+      "title": "Flames of the Peak",
+      "description": "Calm Eldin Volcano and clear the Eldin Temple.",
+      "points": 25,
+      "type": "progression",
+      "event": "eldin_temple"
+    },
+    {
+      "id": 6,
+      "title": "Chills of the Summit",
+      "description": "Clear the Lanayru Temple atop Holy Mount Lanayru.",
+      "points": 25,
+      "type": "progression",
+      "event": "lanayru_temple"
+    },
+    {
+      "id": 7,
+      "title": "Whispers in the Canopy",
+      "description": "Clear the Faron Temple in the Faron Wetlands.",
+      "points": 25,
+      "type": "progression",
+      "event": "faron_temple"
+    },
+    {
+      "id": 8,
+      "title": "Echoes of the Past",
+      "description": "Defeat the impostor in Hyrule Castle and rescue the king.",
+      "points": 25,
+      "type": "progression",
+      "event": "hyrule_castle"
+    },
+    {
+      "id": 9,
+      "title": "Null and Void",
+      "description": "Defeat Null and restore balance to Hyrule.",
+      "points": 50,
+      "type": "win",
+      "event": "beat_null"
+    },
+    {
+      "id": 10,
+      "title": "Imitation Game",
+      "description": "Learn your first Echo.",
+      "points": 5,
+      "type": "progression",
+      "event": "first_echo"
+    },
+    {
+      "id": 11,
+      "title": "Budding Mimic",
+      "description": "Learn 25 different Echoes.",
+      "points": 10,
+      "event": "echoes_25"
+    },
+    {
+      "id": 12,
+      "title": "Walking Encyclopedia",
+      "description": "Learn 65 different Echoes.",
+      "points": 25,
+      "event": "echoes_65"
+    },
+    {
+      "id": 13,
+      "title": "Master of Mimicry",
+      "description": "Learn every Echo in the game.",
+      "points": 50,
+      "event": "all_echoes"
+    },
+    {
+      "id": 15,
+      "title": "Interior Designer",
+      "description": "Learn the Old Bed, Soft Bed and Zelda's Bed Echoes.",
+      "points": 10,
+      "event": "bed_echoes"
+    },
+    {
+      "id": 16,
+      "title": "Heavy Lifter",
+      "description": "Learn the Boulder, Rock and Snowball Echoes.",
+      "points": 10,
+      "event": "rock_echoes"
+    },
+    {
+      "id": 17,
+      "title": "Monster Tamer",
+      "description": "Learn 30 different monster Echoes.",
+      "points": 10,
+      "event": "monster_echoes_30"
+    },
+    {
+      "id": 18,
+      "title": "Apex Summoner",
+      "description": "Learn the Lynel Echo.",
+      "points": 25,
+      "event": "lynel_echo"
+    },
+    {
+      "id": 21,
+      "title": "Remote Control",
+      "description": "Learn Bind and Reverse Bond.",
+      "points": 5,
+      "event": "bind_reverse"
+    },
+    {
+      "id": 22,
+      "title": "Borrowed Blade",
+      "description": "Gain Swordfighter Form.",
+      "points": 5,
+      "type": "progression",
+      "event": "swordfighter"
+    },
+    {
+      "id": 23,
+      "title": "Sharp Edge",
+      "description": "Upgrade the Sword of Might to Level 3.",
+      "points": 10,
+      "event": "sword_lv3"
+    },
+    {
+      "id": 24,
+      "title": "Deadeye",
+      "description": "Upgrade the Bow of Might to Level 3.",
+      "points": 10,
+      "event": "bow_lv3"
+    },
+    {
+      "id": 25,
+      "title": "Demolition Expert",
+      "description": "Upgrade the Bombs of Might to Level 3.",
+      "points": 10,
+      "event": "bombs_lv3"
+    },
+    {
+      "id": 26,
+      "title": "Forge Master",
+      "description": "Fully upgrade the Sword, Bow and Bombs of Might.",
+      "points": 25,
+      "event": "all_lv3"
+    },
+    {
+      "id": 27,
+      "title": "Boundless Energy",
+      "description": "Upgrade the Swordfighter energy gauge to its maximum.",
+      "points": 25,
+      "event": "energy_max"
+    },
+    {
+      "id": 28,
+      "title": "Clockwork Apprentice",
+      "description": "Have Dampé build your first automaton.",
+      "points": 5,
+      "event": "first_automaton"
+    },
+    {
+      "id": 32,
+      "title": "A Little More Heart",
+      "description": "Complete a Heart Container from Pieces of Heart.",
+      "points": 5,
+      "event": "first_heart"
+    },
+    {
+      "id": 33,
+      "title": "Heart of a Heroine",
+      "description": "Reach 20 hearts.",
+      "points": 50,
+      "event": "max_hearts"
+    },
+    {
+      "id": 36,
+      "title": "Stamp Enthusiast",
+      "description": "Stamp your first Stamp Stand.",
+      "points": 5,
+      "event": "first_stamp"
+    },
+    {
+      "id": 37,
+      "title": "Stamp Rally Champion",
+      "description": "Find and stamp all 25 Stamp Stands across Hyrule.",
+      "points": 25,
+      "event": "all_stamps"
+    },
+    {
+      "id": 38,
+      "title": "Taste Tester",
+      "description": "Make your first smoothie.",
+      "points": 5,
+      "event": "first_smoothie"
+    },
+    {
+      "id": 39,
+      "title": "Smoothie Sommelier",
+      "description": "Discover every smoothie recipe.",
+      "points": 25,
+      "event": "all_smoothies"
+    },
+    {
+      "id": 42,
+      "title": "Wayfarer",
+      "description": "Activate every waypoint across Hyrule.",
+      "points": 10,
+      "event": "all_waypoints"
+    },
+    {
+      "id": 44,
+      "title": "Equestrian Ace",
+      "description": "Win the fastest reward in every Flag Race course.",
+      "points": 10,
+      "event": "flag_race"
+    },
+    {
+      "id": 47,
+      "title": "Acorn Collector",
+      "description": "Get the top rank in every Acorn Gathering challenge.",
+      "points": 10,
+      "event": "acorns_all"
+    },
+    {
+      "id": 59,
+      "title": "Rupee Tycoon",
+      "description": "Hold 1,000 or more Rupees at once.",
+      "points": 5,
+      "event": "rupees_1000"
+    },
+    {
+      "id": 60,
+      "title": "Hero of Echoes",
+      "description": "Unlock every other achievement.",
+      "points": 50,
+      "event": "all_achievements"
+    }
+  ]
+}

@@ -79,6 +79,7 @@ typedef struct {
     uint32_t local_mem;     // bytes of local memory
     uint32_t num_insts;
     char error[256];        // set when translation fails
+    uint8_t brx;            // 0 no BRX; 1 its jump tables read from c1; 2 not (every instruction a possible target)
 } ShaderInfo;
 
 // Global memory (LDG/STG) is addressed through one buffer that wraps the guest heap.
@@ -101,6 +102,10 @@ extern const uint8_t *maxwell_dbg_vs;
 
 // code: shader binary (with the 0x50-byte SPH header for graphics stages)
 ShaderInfo *maxwell_translate(const uint8_t *code, size_t max_size, int stage, const ShaderKey *key);
+// ... with the shader's compiler constants (c1: code + const_offset, const_size bytes) when the caller has them: BRX
+// jump tables are read from them, so only their targets become branch labels (translate.c brx_targets)
+ShaderInfo *maxwell_translate_c1(const uint8_t *code, size_t max_size, int stage, const ShaderKey *key,
+                                 const uint8_t *c1, size_t c1_size);
 void maxwell_free(ShaderInfo *s);
 // Bytes of `blob` that maxwell_translate reads (header, SPH and code through the word that ends its scan): translating
 // a copy of just these bytes gives the same result. The shader warmup cache (runtime/nvn/vulkan/exec.c) stores them.

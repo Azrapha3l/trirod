@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Merge one or more Trirod gameplay warm caches into shader_catalog/warm.
 
-Only the guest Maxwell code referenced by valid pipeline recipes is copied. The
+Only the guest Maxwell code referenced by valid pipeline recipes is copied, with
+its compiler constants (<code>.c1, written for code with BRX: the jump tables
+runtime/nvn/maxwell/translate.c brx_targets reads) where the cache has them. The
 export uses schema 2 with wildcard GPU IDs: each install rebuilds compatible
 recipes using its own Vulkan driver, and keeps the driver's pipeline cache local.
 """
@@ -44,7 +46,7 @@ def code_id(code: bytes) -> int:
     return fnv64(fnv64(FNV_OFFSET, code), struct.pack("<I", len(code))) or 1
 
 
-def read_catalog(root: Path, portable_only: bool = False) -> tuple[dict[bytes, bytes], set[bytes], list[str]]:
+def read_catalog(root: Path, portable_only: bool = False) -> tuple[dict, set[bytes], list[str], dict]:
     recipe_path = root / "recipes.bin"
     try:
         raw = recipe_path.read_bytes()
@@ -65,7 +67,8 @@ def read_catalog(root: Path, portable_only: bool = False) -> tuple[dict[bytes, b
         raise ExportError(f"{recipe_path}: record count does not match file length")
 
     code_dir = root / "code"
-    codes: dict[bytes, bytes] = {}
+    codes: dict[tuple[int, int], bytes] = {}
+    consts: dict[tuple[int, int], bytes] = {}
     recipes: set[bytes] = set()
     messages: list[str] = []
     for i in range(count):
@@ -90,9 +93,15 @@ def read_catalog(root: Path, portable_only: bool = False) -> tuple[dict[bytes, b
             if len(code) != extent or code_id(code) != gid:
                 raise ExportError(f"recipe {i} references corrupt code {code_path}")
             codes[ident] = code
+            c1_path = code_dir / f"{gid:016x}-{extent:x}.c1"
+            if c1_path.is_file():
+                c1 = c1_path.read_bytes()
+                if not 0 < len(c1) <= 0x10000:
+                    raise ExportError(f"recipe {i} references corrupt constants {c1_path}")
+                consts[ident] = c1
         recipes.add(record)
     messages.append(f"{count} recipes from {recipe_path} (source GPU {vendor:#06x}:{device:#06x})")
-    return codes, recipes, messages
+    return codes, recipes, messages, consts
 
 
 def atomic_write(path: Path, data: bytes) -> None:
@@ -109,11 +118,14 @@ def atomic_write(path: Path, data: bytes) -> None:
             pass
 
 
-def write_catalog(out: Path, codes: dict[tuple[int, int], bytes], recipes: set[bytes]) -> None:
+def write_catalog(out: Path, codes: dict[tuple[int, int], bytes], recipes: set[bytes],
+                  consts: dict[tuple[int, int], bytes]) -> None:
     code_dir = out / "code"
     code_dir.mkdir(parents=True, exist_ok=True)
     for (gid, extent), data in sorted(codes.items()):
         atomic_write(code_dir / f"{gid:016x}-{extent:x}.bin", data)
+    for (gid, extent), data in sorted(consts.items()):
+        atomic_write(code_dir / f"{gid:016x}-{extent:x}.c1", data)
     records = sorted(recipes)
     header = bytearray(32)
     header[:8] = MAGIC
@@ -129,32 +141,39 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         codes: dict[tuple[int, int], bytes] = {}
+        consts: dict[tuple[int, int], bytes] = {}
         recipes: set[bytes] = set()
         messages: list[str] = []
         if (args.output / "recipes.bin").is_file():
-            old_codes, old_recipes, info = read_catalog(args.output, portable_only=True)
+            old_codes, old_recipes, info, old_consts = read_catalog(args.output, portable_only=True)
             codes.update(old_codes)
+            consts.update(old_consts)
             recipes.update(old_recipes)
             messages.extend(f"existing: {line}" for line in info)
         for cache in args.cache:
             root = cache / "warm" if (cache / "warm" / "recipes.bin").is_file() else cache
-            new_codes, new_recipes, info = read_catalog(root)
+            new_codes, new_recipes, info, new_consts = read_catalog(root)
             for ident, data in new_codes.items():
                 previous = codes.get(ident)
                 if previous is not None and previous != data:
                     raise ExportError(f"code identity collision for {ident[0]:016x}-{ident[1]:x}")
                 codes[ident] = data
+            for ident, data in new_consts.items():
+                previous = consts.get(ident)
+                if previous is not None and previous != data:
+                    raise ExportError(f"constants differ for the same code {ident[0]:016x}-{ident[1]:x}")
+                consts[ident] = data
             recipes.update(new_recipes)
             messages.extend(info)
         if not recipes:
             raise ExportError("no valid pipeline recipes found")
-        write_catalog(args.output, codes, recipes)
+        write_catalog(args.output, codes, recipes, consts)
     except ExportError as exc:
         print(f"[shader-warm-export] error: {exc}", file=sys.stderr)
         return 1
     for message in messages:
         print(f"[shader-warm-export] {message}", file=sys.stderr)
-    print(f"[shader-warm-export] wrote {len(recipes)} unique recipes and {len(codes)} guest shader records to {args.output}", file=sys.stderr)
+    print(f"[shader-warm-export] wrote {len(recipes)} unique recipes, {len(codes)} guest shader records and {len(consts)} constant records to {args.output}", file=sys.stderr)
     return 0
 
 

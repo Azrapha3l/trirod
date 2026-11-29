@@ -86,6 +86,8 @@ typedef struct {
     uint32_t cbuf_need[18];  // highest constant vec4 index + 1 per cbuf (array size of the GLSL block)
     char rsc_bufs[4][1024];  // RSC2's results (a ring: one expression uses up to 4); per translation, so the
     int rsc_bi;              // translator is re-entrant (exec.c translates on its worker threads)
+    const uint8_t *c1;       // the compiler constants (bound as c1) when the caller has them: BRX jump tables
+    size_t c1_size;
 } Ctx;
 
 // Maxwell fields are numbered from the least-significant bit of the 64-bit instruction word.
@@ -2014,8 +2016,9 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
     p2r_done:;
     } else if (OPM(0xe250000000000000ull, 0xfff0000000000020ull)) {  // BRX reg + imm (relative)
         // computed targets can name a scheduling word; execution continues at the next slot (as for BRA)
-        sp(&c->body, "    { uint t = %uu + %s + 0x%08xu; if (((t >> 3) & 3u) == 0u) t += 8u; pc = t; continue; }\n", pc + 8, R(a),
-           (uint32_t)sbits(w, 20, 24));
+        sp(&c->body, c->fwd ? "    { uint t = %uu + %s + 0x%08xu; if (((t >> 3) & 3u) == 0u) t += 8u; pc = t; break; }\n"
+                            : "    { uint t = %uu + %s + 0x%08xu; if (((t >> 3) & 3u) == 0u) t += 8u; pc = t; continue; }\n",
+           pc + 8, R(a), (uint32_t)sbits(w, 20, 24));
     } else if (OPM(0x50a0000000000000ull, 0xfff8000000000000ull)) {  // CSETP
         int test = (int)bits(w, 8, 5);
         const char *cond = cc_test_expr(test);
@@ -2492,7 +2495,95 @@ size_t maxwell_code_extent(const uint8_t *blob, size_t max_size, int stage) {
     return bytes < max_size ? bytes : max_size;
 }
 
+// BRX jump tables. NVN's compiler lowers a switch to
+//     IMNMX.U32 Ri, Rx, K, PT     (index clamped to 0..K)
+//     SHL       Rj, Ri, s         (optional: entry stride)
+//     LDC       Rt, c[0x1][Rj + off]
+//     BRX       Rt - imm
+// with the table in the shader's own compiler constants (c1, after the code: nvn.h const_offset). Without the table
+// every instruction has to be a possible target: a `switch (pc)` with one case per instruction (~1400) inside the
+// dispatch loop, which AMD's LLVM-based driver compiler restructured until it ran out of memory (Trirod-ShaderPrep on
+// an RX 9070: "LLVM ERROR: out of memory" after 10 minutes on two such programs). 436 of 2662 recorded programs were
+// in the dispatch loop only because of BRX. The emitted BRX is unchanged (it still reads the table from c1 at run
+// time); only the set of labels shrinks to the table's targets.
+// Returns the number of targets written to out (pc byte offsets), or -1 when the pattern or the table isn't known.
+static bool may_write(uint64_t w, int r) {
+    int d = (int)bits(w, 0, 8);
+    if (d != RZ && d <= r && r <= d + 3) return true;  // (vector / 64-bit results write up to 4 registers)
+    if ((w >> 60) == 0xd) {                            // TEXS / TLDS / TLD4S: a second destination at 28
+        int d2 = (int)bits(w, 28, 8);
+        if (d2 != RZ && d2 <= r && r <= d2 + 1) return true;
+    }
+    return false;
+}
+
+static bool unguarded(uint64_t w) { return bits(w, 16, 3) == PT && !bits(w, 19, 1); }
+
+// The last writer of r before instruction i, within `window` instructions and not across a branch target.
+static long find_writer(const uint64_t *code, size_t i, int r, const uint8_t *label, int window) {
+    for (int n = 0; n < window && i > 1; n++) {
+        if (label[i] && n) return -1;  // (i itself may be a label: its own instruction still precedes)
+        i = prev_insn(i);
+        if (may_write(code[i], r)) return (long)i;
+    }
+    return -1;
+}
+
+static int brx_targets(const Ctx *c, const uint64_t *code, size_t end, size_t i, const uint8_t *label, uint32_t *out,
+                       int max) {
+    uint64_t brx = code[i];
+    if (!c->c1 || bits(brx, 5, 1)) return -1;  // (bit 5: BRX through a constant, not a register)
+    int rt = (int)bits(brx, 8, 8);
+    long li = find_writer(code, i, rt, label, 8);
+    if (li < 0) return -1;
+    uint64_t ldc = code[li];
+    // LDC.32 c[0x1][Rj + off], plain addressing mode, unguarded, writing exactly Rt
+    if ((ldc & 0xfff8000000000000ull) != 0xef90000000000000ull || !unguarded(ldc) || (int)bits(ldc, 0, 8) != rt ||
+        bits(ldc, 36, 5) != 1 || bits(ldc, 48, 3) != 4 || bits(ldc, 44, 2) != 0)
+        return -1;
+    int rj = (int)bits(ldc, 8, 8);
+    uint32_t off = (uint32_t)bits(ldc, 20, 16), shift = 0;
+    if (rj == RZ) return -1;
+    long xi = find_writer(code, (size_t)li, rj, label, 8);
+    if (xi < 0) return -1;
+    uint64_t x = code[xi];
+    int ri = rj;
+    if ((x & 0xfef8000000000000ull) == 0x3848000000000000ull && unguarded(x) && (int)bits(x, 0, 8) == rj) {  // SHL imm
+        shift = (uint32_t)bits(x, 20, 19);
+        if (shift > 4) return -1;
+        ri = (int)bits(x, 8, 8);
+        if (ri == RZ) return -1;
+        xi = find_writer(code, (size_t)xi, ri, label, 8);
+        if (xi < 0) return -1;
+        x = code[xi];
+    }
+    // IMNMX.U32 Ri, Rx, K, PT (min): the bound
+    if ((x & 0xfef8000000000000ull) != 0x3820000000000000ull || !unguarded(x) || (int)bits(x, 0, 8) != ri ||
+        bits(x, 48, 1) || bits(x, 39, 3) != PT || bits(x, 42, 1))
+        return -1;
+    uint32_t k = (uint32_t)bits(x, 20, 19) | ((uint32_t)bits(x, 56, 1) << 19);
+    if (k & 0x80000u) return -1;  // (a negative immediate: no useful unsigned bound)
+    if ((int)k + 1 > max) return -1;
+    uint32_t pc = (uint32_t)(i * 8), imm = (uint32_t)sbits(brx, 20, 24);
+    int n = 0;
+    for (uint32_t e = 0; e <= k; e++) {
+        uint32_t addr = off + (e << shift);
+        if (addr & 3 || (size_t)addr + 4 > c->c1_size) return -1;
+        uint32_t v;
+        memcpy(&v, c->c1 + addr, 4);
+        uint32_t t = norm_target((int64_t)(uint32_t)(pc + 8 + v + imm));
+        if (t & 7 || t / 8 >= end) return -1;
+        out[n++] = t;
+    }
+    return n;
+}
+
 ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, const ShaderKey *key) {
+    return maxwell_translate_c1(blob, max_size, stage, key, NULL, 0);
+}
+
+ShaderInfo *maxwell_translate_c1(const uint8_t *blob, size_t max_size, int stage, const ShaderKey *key,
+                                 const uint8_t *c1, size_t c1_size) {
     ShaderInfo *info = calloc(1, sizeof *info);
     info->stage = stage;
     Ctx *c = calloc(1, sizeof *c);
@@ -2501,6 +2592,8 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     c->stage = stage;
     c->ipa_mode = -1;
     c->glsl = key && key->glsl;
+    c->c1 = c1;
+    c->c1_size = c1 ? c1_size : 0;
     const uint8_t *sph = blob + 0x30;
     // compute programs have no SPH. Older NVN (Link's Awakening): no header either, code starts at the blob. Newer NVN
     // (Echoes of Wisdom, SDK 16.2): a 0x100-byte header starting with the magic 0x12345679 (graphics: 0x12345678).
@@ -2518,7 +2611,7 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     // collect branch targets (labels)
     uint8_t *label = calloc(end + 4, 1);
     label[1] = 1;
-    bool any_branch = false;
+    bool any_branch = false, has_brx = false;
     // FWD (structured control flow): the blocks become `if (pc == N) do { ... } while (false);` in pc order, a jump
     // sets pc and leaves its block, and later blocks whose pc doesn't match are skipped. A backward BRA from b to h
     // makes [h, b] a loop: `for (;;) { its blocks; if (pc == h) continue; break; }`. Loops must nest (or be disjoint);
@@ -2555,16 +2648,39 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
                 }
             }
         }
-        if ((w & 0xfff0000000000000ull) == 0xe250000000000000ull) {  // BRX: any instruction may be a target
+        if ((w & 0xfff0000000000000ull) == 0xe250000000000000ull) {  // BRX: resolved below
             any_branch = true;
-            forward = false;
-            memset(label, 1, end);
+            has_brx = true;
         }
         if ((w & 0xfff8000000000000ull) == 0xf0f8000000000000ull || (w & 0xfff0000000000000ull) == 0xe340000000000000ull ||
             (w & 0xfff0000000000000ull) == 0xe350000000000000ull)
             any_branch = true;
         if ((w & 0xfff0000000000000ull) == 0xe350000000000000ull) forward = false;  // CONT
         (void)is_branch_target_op;
+    }
+    // BRX (brx_targets), after every other branch target is known: with each jump table read from c1, only its
+    // targets become labels (a backward one keeps the dispatch loop). Otherwise any instruction may be a target.
+    if (has_brx) {
+        uint8_t *brx_label = malloc(end + 4);
+        memcpy(brx_label, label, end + 4);
+        bool resolved = true;
+        for (size_t i = 0; i < end && resolved; i++) {
+            if (i % 4 == 0 || (((const uint64_t *)code)[i] & 0xfff0000000000000ull) != 0xe250000000000000ull) continue;
+            uint32_t tg[256];
+            int n = brx_targets(c, (const uint64_t *)code, end, i, label, tg, 256);
+            if (n < 0) resolved = false;
+            for (int k = 0; k < n; k++) {
+                brx_label[tg[k] / 8] = 1;
+                if (tg[k] <= (uint32_t)(i * 8)) forward = false;
+            }
+        }
+        if (resolved) memcpy(label, brx_label, end + 4);
+        else {
+            forward = false;
+            memset(label, 1, end);
+        }
+        free(brx_label);
+        c->info->brx = resolved ? 1 : 2;
     }
     // translate
     bool dbg = maxwell_dbg_code && blob == maxwell_dbg_code && stage == STAGE_FRAGMENT;

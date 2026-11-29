@@ -145,6 +145,25 @@ static const uint8_t *catalog_code(const Catalog *c, uint32_t i, uint32_t *len, 
     return c->data + off + ctl;
 }
 
+// The stage's compiler constants (c1: the rest of the code blob after const_offset), for BRX jump tables
+static const uint8_t *catalog_c1(const Catalog *c, uint32_t i, uint32_t *n) {
+    *n = 0;
+    uint32_t len, stage;
+    const uint8_t *code = catalog_code(c, i, &len, &stage);
+    if (!code) return NULL;
+    uint32_t total = rd32(c->data + 32 + (size_t)i * c->stage_rec + 8);
+    if (len >= total) return NULL;  // (no const_offset inside the blob: no constants)
+    *n = total - len;
+    return code + len;
+}
+
+static ShaderInfo *catalog_translate(const Catalog *c, uint32_t i, const uint8_t *code, uint32_t len, int stage,
+                                     const ShaderKey *key) {
+    uint32_t n;
+    const uint8_t *c1 = catalog_c1(c, i, &n);
+    return maxwell_translate_c1(code, len, stage, key, c1, n);
+}
+
 static uint32_t catalog_prog_stage(const Catalog *c, uint32_t p, int s) {
     return rd32(c->data + 32 + (size_t)c->nstages * c->stage_rec + (size_t)p * c->prog_rec + 4 + 4 * s);
 }
@@ -204,7 +223,7 @@ static void *translate_worker(void *arg) {
         if (j->ps == CAT_NONE) {
             ShaderKey k = {0};
             k.glsl = 1;  // (exec.c compute_program: the only key a compute shader has)
-            ShaderInfo *si = vc ? maxwell_translate(vc, vlen, STAGE_COMPUTE, &k) : NULL;
+            ShaderInfo *si = vc ? catalog_translate(&g_cat, j->vs, vc, vlen, STAGE_COMPUTE, &k) : NULL;
             atomic_fetch_add(&g_translated, 1);
             if (!si || !si->msl) atomic_fetch_add(&g_translate_failed, 1), note_failure("cs", si, vc, vlen);
             else if (!(ok = spirv(si->msl, STAGE_COMPUTE, "cs"))) atomic_fetch_add(&g_spirv_failed, 1);
@@ -212,10 +231,10 @@ static void *translate_worker(void *arg) {
         } else {
             const uint8_t *fc = catalog_code(&g_cat, j->ps, &flen, &fst);
             ShaderKey fk = g_fkey;
-            ShaderInfo *vi = vc && fc ? maxwell_translate(vc, vlen, STAGE_VERTEX, &g_vkey) : NULL, *fi = NULL;
+            ShaderInfo *vi = vc && fc ? catalog_translate(&g_cat, j->vs, vc, vlen, STAGE_VERTEX, &g_vkey) : NULL, *fi = NULL;
             if (vi && vi->msl) {
                 fk.vs_out_mask = vi->out_mask;  // (exec.c translate_program)
-                fi = maxwell_translate(fc, flen, STAGE_FRAGMENT, &fk);
+                fi = catalog_translate(&g_cat, j->ps, fc, flen, STAGE_FRAGMENT, &fk);
             }
             atomic_fetch_add(&g_translated, 1);
             if (!vi || !vi->msl || !fi || !fi->msl) {
@@ -260,9 +279,31 @@ typedef struct {
 } CatalogReport;
 
 // The catalog's job list and the shader key (before any work starts, so the progress total is known from the start)
+// Before the recorded recipes are queued: each catalog program's vertex / fragment constants, for recorded programs
+// with the same code (exec.c vk_warm_c1_register: their code records have no constants, so no BRX jump tables)
+static bool g_cat_open;
+static char g_cat_why[256];
+static void catalog_load(const char *dir) {
+    g_cat_open = catalog_open(dir, &g_cat, g_cat_why, sizeof g_cat_why);
+    if (!g_cat_open) {
+        fprintf(stderr, "[shaderprep] %s: recorded programs with BRX keep the dispatch loop\n", g_cat_why);
+        return;
+    }
+    int n = 0;
+    for (uint32_t p = 0; p < g_cat.nprogs; p++)
+        for (int s = CAT_VS; s <= CAT_PS; s += CAT_PS - CAT_VS) {
+            uint32_t i = catalog_prog_stage(&g_cat, p, s), len, st, cn;
+            const uint8_t *code = i != CAT_NONE ? catalog_code(&g_cat, i, &len, &st) : NULL;
+            const uint8_t *c1 = code ? catalog_c1(&g_cat, i, &cn) : NULL;
+            if (c1) vk_warm_c1_register(code, len, s == CAT_VS ? STAGE_VERTEX : STAGE_FRAGMENT, c1, cn), n++;
+        }
+    fprintf(stderr, "[shaderprep] compiler constants of %d catalog stages offered to the recorded programs\n", n);
+}
+
 static void catalog_prepare(const char *dir, int jobs, const VkWarmSummary *warm, CatalogReport *rep) {
     memset(rep, 0, sizeof *rep);
-    if (!catalog_open(dir, &g_cat, rep->why, sizeof rep->why)) return;
+    (void)dir;
+    if (!g_cat_open) { snprintf(rep->why, sizeof rep->why, "%s", g_cat_why); return; }
     rep->found = true;
     rep->gpl = vk_gpl_available();
     rep->stages = g_cat.nstages;
@@ -479,6 +520,7 @@ int main(int argc, char **argv) {
     //  2. the game's shader catalog: SPIR-V, plus shader-stage libraries per vertex+fragment pair when supported
     //  3. wait for the optimized replacements, then save the cache
     VkWarmSummary warm = {0};
+    catalog_load(catalog);  // (also with --no-catalog: the recipes' programs read their BRX tables from it)
     if (use_recipes) {
         vk_warm_start();  // (loads the recipes and queues their programs on the runtime's shader threads)
         vk_warm_summary(&warm);
@@ -517,6 +559,9 @@ int main(int argc, char **argv) {
                      "pipelines %d of %d created; skipped: %d recipes without their shader code, %d invalid or for "
                      "formats this GPU lacks", warm.recipes, warm.shared_recipes, warm.programs_ok, warm.programs,
                      warm.pipelines_ok, warm.pipelines, warm.missing_code, warm.invalid);
+        if (warm.found && warm.brx_skipped)
+            tp_event("info %d recorded programs left to the game: their BRX jump tables were not recorded (the game "
+                     "reads them from its own shader code)", warm.brx_skipped);
         else
             tp_event("info No recorded pipelines to build (%s): the game records them while it runs", warm.why);
     }

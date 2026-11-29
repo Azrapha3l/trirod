@@ -34,7 +34,8 @@ Get-ChildItem -LiteralPath $pkg -Force | ForEach-Object {
                 $problems.Add("folder $rel")
             }
         } else {
-            $portableCode = $rel -match '^tools\\shader_catalog\\warm\\code\\[0-9a-f]{16}-[0-9a-f]+\.bin$'
+            # (.c1: a code record's compiler constants, for its BRX jump tables)
+            $portableCode = $rel -match '^tools\\shader_catalog\\warm\\code\\[0-9a-f]{16}-[0-9a-f]+\.(bin|c1)$'
             $portableRecipe = $rel -ieq $warmRecipes
             $portableReadme = $rel -ieq $warmReadme
             $insideWarm = $rel.StartsWith('tools\shader_catalog\warm\', [StringComparison]::OrdinalIgnoreCase)

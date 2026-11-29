@@ -1453,6 +1453,8 @@ static void clear(int index, int kind, const void *color, uint32_t mask, bool de
 typedef struct Prog {
     ShaderInfo *vi, *fi;
     uint64_t code[2], cmax[2];  // translation inputs (copied: translated on a translator thread)
+    uint64_t c1[2];             // ... and the compiler constants (BRX jump tables: maxwell_translate_c1), 0 = unknown
+    uint32_t c1n[2];
     uint64_t source_key, source_hash[2];  // stable identity for disk pipeline recipes
     uint64_t gid[2];      // guest code identity of the VS / FS (warm_code_id), 0 = unknown: what recipes are keyed by
     uint32_t gext[2];     // bytes of guest code the translator reads (maxwell_code_extent)
@@ -1617,6 +1619,7 @@ static void save_shader_blob(uint64_t addr, size_t size, const char *suffix) {
 // Shader warmup (below build_pipeline): recipes recorded from this run's draws, rebuilt at the next start.
 static void warm_prog_done(Prog *p);
 static void warm_save_code(const Prog *p);
+static _Atomic int warm_brx_skipped;  // (translate_program: recorded programs left to the game, vk_warm_summary)
 static void warm_code_ids(const NvnProgram *np, uint64_t gid[2], uint32_t gext[2]);
 static Prog *warm_prog_find(const uint64_t gid[2], const uint32_t gext[2], const ShaderKey *vkey, const ShaderKey *fkey);
 static uint64_t stat_warm_prog_hits, stat_warm_pipe_hits, stat_new_pipes;
@@ -1765,10 +1768,12 @@ static void translate_program(void *arg) {
     save_shader_blob(p->code[0], p->cmax[0], "vs");
     save_shader_blob(p->code[1], p->cmax[1], "fs");
     uint64_t t0 = SDL_GetTicksNS();
-    p->vi = maxwell_translate((const uint8_t *)(uintptr_t)p->code[0], p->cmax[0], STAGE_VERTEX, &p->vkey);
+    p->vi = maxwell_translate_c1((const uint8_t *)(uintptr_t)p->code[0], p->cmax[0], STAGE_VERTEX, &p->vkey,
+                                 (const uint8_t *)(uintptr_t)p->c1[0], p->c1n[0]);
     if (p->vi->msl) {
         p->fkey.vs_out_mask = p->vi->out_mask;
-        p->fi = maxwell_translate((const uint8_t *)(uintptr_t)p->code[1], p->cmax[1], STAGE_FRAGMENT, &p->fkey);
+        p->fi = maxwell_translate_c1((const uint8_t *)(uintptr_t)p->code[1], p->cmax[1], STAGE_FRAGMENT, &p->fkey,
+                                     (const uint8_t *)(uintptr_t)p->c1[1], p->c1n[1]);
     }
     p->t_translated = SDL_GetTicksNS();
     p->ns_translate = p->t_translated - t0;
@@ -1780,6 +1785,15 @@ static void translate_program(void *arg) {
     }
     if (!p->fi->msl) {
         LOG("[shader] FS translate failed: %s\n", p->fi->error);
+        atomic_store(&p->state, 2);
+        warm_prog_done(p);
+        return;
+    }
+    if (p->warm && (p->vi->brx == 2 || p->fi->brx == 2)) {
+        // A recorded program with BRX whose jump tables aren't known (code recorded before its constants were, and not
+        // in the game catalog): the game translates it from guest memory with the tables, to different GLSL, so this
+        // build would never be used - and its dispatch loop is what AMD's compiler ran out of memory on.
+        atomic_fetch_add(&warm_brx_skipped, 1);
         atomic_store(&p->state, 2);
         warm_prog_done(p);
         return;
@@ -1886,6 +1900,10 @@ static Prog *get_program(NvnProgram *np, ShaderKey *vkey, ShaderKey *fkey) {
     for (int i = 0; i < 2; i++) {
         p->code[i] = np->stages[i].code_addr;
         p->cmax[i] = np->stages[i].const_offset ? np->stages[i].const_offset : 0x10000;
+        if (np->stages[i].const_offset && np->stages[i].const_size) {
+            p->c1[i] = np->stages[i].code_addr + np->stages[i].const_offset;
+            p->c1n[i] = np->stages[i].const_size;
+        }
         p->gid[i] = gid[i];
         p->gext[i] = gext[i];
     }
@@ -2477,6 +2495,37 @@ void vk_warm_catalog_set(const char *dir) {
     snprintf(warm_catalog_dir, sizeof warm_catalog_dir, "%s", dir && *dir ? dir : "");
 }
 
+// Recorded code (warm/code) holds only what the translator scans, not the compiler constants after it, so a warm
+// program has no BRX jump tables (maxwell_translate_c1). Trirod-ShaderPrep registers the game catalog's stages here
+// first, under the same code identity (warm_code_id over maxwell_code_extent), and warm_prog_get finds them. The
+// catalog stays loaded for the whole run, so the pointers stay valid.
+#define WARM_C1_TAB 32768
+static struct { uint64_t gid; uint32_t ext, n; const uint8_t *c1; } warm_c1[WARM_C1_TAB];
+void vk_warm_c1_register(const uint8_t *code, size_t cmax, int stage, const uint8_t *c1, size_t c1_size) {
+    if (!code || !c1 || !c1_size) return;
+    uint32_t ext = (uint32_t)maxwell_code_extent(code, cmax, stage);
+    uint64_t gid = warm_code_id(code, ext);
+    uint32_t i = (uint32_t)(gid ^ ext) & (WARM_C1_TAB - 1);
+    for (uint32_t probes = 0; warm_c1[i].gid && probes < WARM_C1_TAB; probes++) {
+        if (warm_c1[i].gid == gid && warm_c1[i].ext == ext) return;
+        i = (i + 1) & (WARM_C1_TAB - 1);
+    }
+    if (warm_c1[i].gid) return;  // (full)
+    warm_c1[i].gid = gid;
+    warm_c1[i].ext = ext;
+    warm_c1[i].n = (uint32_t)c1_size;
+    warm_c1[i].c1 = c1;
+}
+static const uint8_t *warm_c1_find(uint64_t gid, uint32_t ext, uint32_t *n) {
+    uint32_t i = (uint32_t)(gid ^ ext) & (WARM_C1_TAB - 1);
+    for (uint32_t probes = 0; warm_c1[i].gid && probes < WARM_C1_TAB; probes++) {
+        if (warm_c1[i].gid == gid && warm_c1[i].ext == ext) { *n = warm_c1[i].n; return warm_c1[i].c1; }
+        i = (i + 1) & (WARM_C1_TAB - 1);
+    }
+    *n = 0;
+    return NULL;
+}
+
 static bool rec_add_locked(const uint8_t *rec) {
     uint64_t h = fnv64(0xcbf29ce484222325ull, rec, WARM_PAYLOAD);
     if (!h) h = 1;
@@ -2540,24 +2589,35 @@ void vk_warm_save(void) {
 }
 
 // The guest code of a program translated from guest memory, once per code id (translator threads).
+static void warm_write_once(const char *path, const void *data, uint32_t n, const void *tag) {
+    FILE *e = fopen(path, "rb");
+    if (e) { fclose(e); return; }
+    char tmp[720];
+    snprintf(tmp, sizeof tmp, "%s.%llx", path, (unsigned long long)(uintptr_t)tag);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return;
+    bool ok = fwrite(data, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    if (!ok || rename(tmp, path) != 0) remove(tmp);  // (another program with the same code may have written it)
+}
+
 static void warm_save_code(const Prog *p) {
     if (warm_off()) return;
     for (int i = 0; i < 2; i++) {
         if (!p->gid[i] || !p->gext[i]) continue;
-        char path[640], tmp[700];
+        char path[640];
+        snprintf(path, sizeof path, "%s/warm", vk_cache_dir());
+        mkdir(path, 0755);
+        snprintf(path, sizeof path, "%s/warm/code", vk_cache_dir());
+        mkdir(path, 0755);
         snprintf(path, sizeof path, "%s/warm/code/%016llx-%x.bin", vk_cache_dir(), (unsigned long long)p->gid[i], p->gext[i]);
-        FILE *e = fopen(path, "rb");
-        if (e) { fclose(e); continue; }
-        snprintf(tmp, sizeof tmp, "%s/warm", vk_cache_dir());
-        mkdir(tmp, 0755);
-        snprintf(tmp, sizeof tmp, "%s/warm/code", vk_cache_dir());
-        mkdir(tmp, 0755);
-        snprintf(tmp, sizeof tmp, "%s.%llx", path, (unsigned long long)(uintptr_t)p);
-        FILE *f = fopen(tmp, "wb");
-        if (!f) continue;
-        bool ok = fwrite((const void *)(uintptr_t)p->code[i], 1, p->gext[i], f) == p->gext[i];
-        ok = fclose(f) == 0 && ok;
-        if (!ok || rename(tmp, path) != 0) remove(tmp);  // (another program with the same code may have written it)
+        warm_write_once(path, (const void *)(uintptr_t)p->code[i], p->gext[i], p);
+        // the compiler constants beside it (<code>.c1): BRX jump tables for the translation Trirod-ShaderPrep makes
+        // from this record (warm_c1_load); only for code with BRX, the rest translates the same without them
+        const ShaderInfo *si = i ? p->fi : p->vi;
+        if (!p->c1[i] || !p->c1n[i] || !si || !si->brx) continue;
+        snprintf(path, sizeof path, "%s/warm/code/%016llx-%x.c1", vk_cache_dir(), (unsigned long long)p->gid[i], p->gext[i]);
+        warm_write_once(path, (const void *)(uintptr_t)p->c1[i], p->c1n[i], p);
     }
 }
 
@@ -2634,6 +2694,7 @@ void vk_warm_summary(VkWarmSummary *s) {
     s->programs_ok = atomic_load(&warm_progs_ok);
     s->pipelines_done = atomic_load(&warm_pipes_done);
     s->pipelines_ok = atomic_load(&warm_pipes_ok);
+    s->brx_skipped = atomic_load(&warm_brx_skipped);
 }
 
 // UI thread (window title): true while the warmup is building
@@ -2684,6 +2745,29 @@ static void warm_code_cache_shared(uint64_t gid, uint32_t ext, const uint8_t *co
     if (!ok || rename(tmp, path) != 0) remove(tmp);
 }
 
+// A code record's compiler constants (warm_save_code: <code>.c1), local first, then the bundled catalog. Kept for the
+// run (the programs point at them). NULL when the record has none: its BRX tables stay unknown.
+static const uint8_t *warm_c1_load(uint64_t gid, uint32_t ext, uint32_t *n) {
+    *n = 0;
+    char path[1100];
+    for (int shared = 0; shared < 2; shared++) {
+        if (shared && !warm_catalog_dir[0]) break;
+        if (shared) snprintf(path, sizeof path, "%s/code/%016llx-%x.c1", warm_catalog_dir, (unsigned long long)gid, ext);
+        else snprintf(path, sizeof path, "%s/warm/code/%016llx-%x.c1", vk_cache_dir(), (unsigned long long)gid, ext);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        uint8_t *c1 = size > 0 && size <= 0x10000 ? malloc((size_t)size) : NULL;
+        bool ok = c1 && fread(c1, 1, (size_t)size, f) == (size_t)size;
+        fclose(f);
+        if (ok) { *n = (uint32_t)size; return c1; }
+        free(c1);
+    }
+    return NULL;
+}
+
 static const uint8_t *warm_code_load(uint64_t gid, uint32_t ext) {
     static struct { uint64_t gid; uint32_t ext; const uint8_t *code; bool tried; } tab[WARM_PROG_TAB];
     uint32_t i = (uint32_t)(gid ^ ext) & (WARM_PROG_TAB - 1);
@@ -2714,6 +2798,8 @@ static Prog *warm_prog_get(const uint64_t gid[2], const uint32_t gext[2], const 
     for (int s = 0; s < 2; s++) {
         p->code[s] = (uint64_t)(uintptr_t)code[s];
         p->cmax[s] = gext[s];  // (translates exactly what it read from guest memory: maxwell_code_extent)
+        p->c1[s] = (uint64_t)(uintptr_t)warm_c1_find(gid[s], gext[s], &p->c1n[s]);
+        if (!p->c1[s]) p->c1[s] = (uint64_t)(uintptr_t)warm_c1_load(gid[s], gext[s], &p->c1n[s]);
         p->gid[s] = gid[s];
         p->gext[s] = gext[s];
     }
@@ -4309,7 +4395,10 @@ static CsProg *compute_program(NvnProgram *np) {
     translator_globals();
     ShaderKey k = {0};
     k.glsl = 1;
-    cp->si = maxwell_translate((const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000, STAGE_COMPUTE, &k);
+    cp->si = maxwell_translate_c1((const uint8_t *)(uintptr_t)ss->code_addr, ss->const_offset ? ss->const_offset : 0x10000,
+                                  STAGE_COMPUTE, &k,
+                                  ss->const_offset ? (const uint8_t *)(uintptr_t)(ss->code_addr + ss->const_offset) : NULL,
+                                  ss->const_offset ? ss->const_size : 0);
     cp->p.vi = cp->si;
     if (!cp->si->msl) {
         LOG("[compute] translate failed: %s (code %llx)\n", cp->si->error, (unsigned long long)ss->code_addr);

@@ -187,6 +187,7 @@ static bool same_info(const ShaderInfo *a, const ShaderInfo *b) {
     if (a->msl && strcmp(a->msl, b->msl)) return false;
     ShaderInfo x = *a, y = *b;
     x.msl = y.msl = NULL;
+    x.brx = y.brx = 0;  // (newer than the reference translator: brx_cases checks it)
     return !memcmp(&x, &y, sizeof x);
 }
 
@@ -382,6 +383,67 @@ static int texq_cases(shaderc_compiler_t comp, shaderc_compile_options_t opt, sp
     }
     return bad;
 }
+
+// BRX jump tables (translate.c brx_targets): the clamp / scale / load / jump sequence of EoW's catalog stage 7
+// (IMNMX.U32 R0, R0, 0x4, PT; SHL R0, R0, 0x2; LDC R0, c[0x1][R0]; BRX R0 -0xf8), here with 2 entries and imm 0.
+// With the table in c1 the targets are the only labels and the shader stays structured (no `switch (pc)`, which
+// AMD's compiler ran out of memory on); without it, or when any part of the pattern differs, every instruction is
+// still a possible target.
+static int brx_cases(shaderc_compiler_t comp, shaderc_compile_options_t opt, spv_context spv) {
+    const uint64_t sched = 0x001f8000fc0007e0ull, nop = 0x50b0000000000f00ull, exit_ = 0xe30000000007000full,
+                   self = 0xe2400fffff87000full;
+    const uint64_t imnmx = 0x3820038000170000ull, shl = 0x3848000000270000ull, ldc = 0xef94001000070000ull,
+                   brx = 0xe25000000007000full;
+    // BRX at word 5 (pc 0x28): target = 0x30 + entry; entries 24 and 56 -> pc 72 (word 9) and 104 (word 13)
+    const uint32_t table[2] = {24, 56};
+    struct { const char *name; uint64_t imnmx; size_t c1n; uint8_t brx; const char *want, *not_want; } cases[] = {
+        {"table in c1", imnmx, sizeof table, 1, "pc == 104u", "switch (pc)"},
+        {"no c1", imnmx, 0, 2, "switch (pc)", NULL},
+        {"c1 shorter than the table", imnmx, 4, 2, "switch (pc)", NULL},
+        {"signed clamp", imnmx | 1ull << 48, sizeof table, 2, "switch (pc)", NULL},
+        {"predicated clamp", (imnmx & ~(7ull << 16)), sizeof table, 2, "switch (pc)", NULL},
+    };
+    int bad = 0;
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        static uint8_t prog[0x80 + 20 * 8];
+        memset(prog, 0, sizeof prog);
+        uint32_t omap = 0xF;
+        memcpy(prog + 0x30 + 0x48, &omap, 4);
+        uint64_t code[20] = {sched, cases[i].imnmx, shl, ldc, sched, brx, exit_, nop,
+                             sched, exit_, nop, nop, sched, exit_, self, self, sched, self, self, self};
+        memcpy(prog + 0x80, code, sizeof code);
+        ShaderKey key;
+        memset(&key, 0, sizeof key);
+        key.glsl = 1;
+        ShaderInfo *g = maxwell_translate_c1(prog, sizeof prog, STAGE_FRAGMENT, &key, cases[i].c1n ? (const uint8_t *)table : NULL,
+                                             cases[i].c1n);
+        const char *why = NULL;
+        if (!g->msl) why = "translation failed";
+        else if (g->brx != cases[i].brx) why = cases[i].brx == 1 ? "table not resolved" : "resolved, expected the fallback";
+        else if (!strstr(g->msl, cases[i].want) || (cases[i].not_want && strstr(g->msl, cases[i].not_want)))
+            why = "unexpected control flow";
+        else if (cases[i].brx == 1 && !strstr(g->msl, "pc == 72u")) why = "first target not a label";
+        else {
+            shaderc_compilation_result_t res = shaderc_compile_into_spv(comp, g->msl, strlen(g->msl), shaderc_fragment_shader,
+                                                                        "brx", "main", opt);
+            if (shaderc_result_get_compilation_status(res) != shaderc_compilation_status_success) {
+                why = "GLSL does not compile";
+                fprintf(stderr, "%s\n%s\n", shaderc_result_get_error_message(res), g->msl);
+            } else {
+                spv_const_binary_t bin = {(const uint32_t *)shaderc_result_get_bytes(res), shaderc_result_get_length(res) / 4};
+                spv_diagnostic diag = NULL;
+                if (spvValidate(spv, &bin, &diag) != SPV_SUCCESS) why = "SPIR-V does not validate";
+                spvDiagnosticDestroy(diag);
+            }
+            shaderc_result_release(res);
+        }
+        if (why && g->msl) fprintf(stderr, "%s\n", g->msl);
+        printf("BRX %-28s: %s%s%s\n", cases[i].name, why ? "FAIL (" : "ok", why ? why : "", why ? ")" : "");
+        if (why) { printf("    error: %s\n", g->error); bad++; }
+        maxwell_free(g);
+    }
+    return bad;
+}
 #endif
 
 int main(int argc, char **argv) {
@@ -400,7 +462,8 @@ int main(int argc, char **argv) {
     shaderc_compile_options_set_target_env(opt, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
     shaderc_compile_options_set_source_language(opt, shaderc_source_language_glsl);
     spv_context spv = spvContextCreate(SPV_ENV_VULKAN_1_3);
-    int sust_bad = do_glsl ? sust_cases(comp, opt, spv) + s2r_cases(comp, opt, spv) + texq_cases(comp, opt, spv) : 0;
+    int sust_bad = do_glsl ? sust_cases(comp, opt, spv) + s2r_cases(comp, opt, spv) + texq_cases(comp, opt, spv) +
+                                brx_cases(comp, opt, spv) : 0;
 #else
     int sust_bad = 0;
     if (do_glsl) { fprintf(stderr, "built without WITH_GLSL: msl mode only\n"); do_glsl = false; }

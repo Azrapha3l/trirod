@@ -15,6 +15,7 @@ typedef struct {
     int programs, pipelines;  // queued for building
     int programs_ok, pipelines_ok, programs_done, pipelines_done;
     int missing_code, invalid;  // records without their cached guest code / corrupt ones
+    int brx_skipped;            // programs left to the game: BRX jump tables unknown (exec.c translate_program)
     int flip_y[2], depth_minus_one[2];  // the recipes' vertex-key flags (votes for 0 and 1)
 } VkWarmSummary;
 
@@ -28,6 +29,9 @@ void vk_pipeline_cache_save(void);  // also saves the recipes (vk_warm_save)
 const char *vk_cache_dir(void);
 void vk_warm_catalog_set(const char *directory);  // ShaderPrep's bundled shader_catalog/warm directory
 
+// exec.c: a catalog stage's compiler constants (c1), for recorded programs with the same code (BRX jump tables).
+// Before vk_warm_start; the memory must outlive the run.
+void vk_warm_c1_register(const uint8_t *code, size_t cmax, int stage, const uint8_t *c1, size_t c1_size);
 // exec.c: the recorded set (vk_warm_start queues it on the low-priority shader queues)
 void vk_warm_start(void);
 bool vk_warm_progress(int *done, int *total);  // true while it builds

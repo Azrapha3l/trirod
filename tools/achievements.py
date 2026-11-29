@@ -28,6 +28,11 @@ GAME = 'trirod'  # RecompLauncher's id for the recomp: to confirm when it is lis
 VERSIONS = '>=0.5.0'  # the first TriRod release with achievements
 # Format 1 has no Switch value ("n64", "snes", ... "x360"): RecompLauncher has to add one (docs/ACHIEVEMENTS.md).
 CONSOLE = 'switch'
+# Settings that make unlocks Casual while on: RecompLauncher checks each key at the session's start, as a setting id
+# of recomplauncher.json or a key of one of its config files (src-tauri/src/ach.rs voided: on unless empty, 0, false,
+# off, no, null or disabled). The cheats are eowrecomp.ini keys (runtime/settings.c); one switched on during the
+# session is reported by the game itself (casual "cheats", runtime/achievements.c).
+VOIDS = ['cheat_rupees', 'cheat_health', 'cheat_energy']
 
 TERMS = re.compile(r'^(flag:[A-Za-z0-9_]+|echo:[A-Za-z0-9_]+|all_echoes|all_waypoints|all_others|'
                    r'(echoes|monster_echoes|rupees|heart_pieces|max_hearts|stamps|might)>=\d+|upgrades:0x[0-9a-f]+)$')
@@ -62,6 +67,7 @@ def list_json(rs):
         a['event'] = r['event']
         ach.append(a)
     doc = {'format': 1, 'game': GAME, 'source': 'events', 'console': CONSOLE, 'versions': VERSIONS,
+           'voids': VOIDS,
            'achievements': ach}
     return json.dumps(doc, indent=2, ensure_ascii=False) + '\n'
 

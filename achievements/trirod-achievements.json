@@ -4,6 +4,11 @@
   "source": "events",
   "console": "switch",
   "versions": ">=0.5.0",
+  "voids": [
+    "cheat_rupees",
+    "cheat_health",
+    "cheat_energy"
+  ],
   "achievements": [
     {
       "id": 1,

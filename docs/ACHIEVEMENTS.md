@@ -81,6 +81,10 @@ commit `faf094a`).
   An achievement unlocks when its condition is true after having been seen false since the last save load. Unlocks
   are kept in `<save folder>/achievements.txt` (`<id> <unix time>`), sent to RecompLauncher (`event`), and shown as a
   toast unless RecompLauncher said `quiet`. Cheats on: `casual` once.
+- The list's `voids` names the cheat keys of `eowrecomp.ini` (`cheat_rupees`, `cheat_health`, `cheat_energy`):
+  RecompLauncher reads them when the session starts (a setting id of `recomplauncher.json` or a key of its config
+  files, RecompLauncher `src-tauri/src/ach.rs` `voided`) and makes that session's unlocks Casual; a cheat switched on
+  later in the F1 menu is the game's `casual` message.
 - `runtime/achievements_rl.c`: the channel (`RL_SESSION`), `hello` with `game` "trirod" and TriRod's version.
 - F1 menu: an Achievements tab (in game), drawn badges (gold when unlocked), points and unlock dates.
 - Toast: unlocks queue and show in turn (6 s each, slide in, fade out), as a bar above the bottom centre with the

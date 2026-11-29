@@ -1,6 +1,40 @@
 # Status
 
-Atualizado: 2026-11-27 (v0.4.3: RTX 5060 device loss in the Jabu-Jabu splash fixed - GLSL EXIT returns, tested in game. Before: player reports: update NSP without its base now explained instead of "prod.keys: check failed"; Chinese text fixed (zh-Hans / zh-Hant codes, per-type shared fonts), tested in game; launcher wording. Before: RecompLauncher support: `recomplauncher.json`, launcher `--prepare` / `--play`, `trbuild --keys`; checked outside RecompLauncher only. Optional cheats: health and Hero Power tested in game; GPL black screen found and fixed in the scratch test; cache identity, ShaderPrep progress, in-game preparation after a GPU change; waiting for the user's in-game confirmation).
+Atualizado: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
+D24S8 mapped to D32S8; tested on NVIDIA only, not committed). Before: 2026-11-27 (v0.4.3: RTX 5060 device loss in the Jabu-Jabu splash fixed - GLSL EXIT returns, tested in game. Before: player reports: update NSP without its base now explained instead of "prod.keys: check failed"; Chinese text fixed (zh-Hans / zh-Hant codes, per-type shared fonts), tested in game; launcher wording. Before: RecompLauncher support: `recomplauncher.json`, launcher `--prepare` / `--play`, `trbuild --keys`; checked outside RecompLauncher only. Optional cheats: health and Hero Power tested in game; GPL black screen found and fixed in the scratch test; cache identity, ShaderPrep progress, in-game preparation after a GPU change; waiting for the user's in-game confirmation).
+
+## AMD RX 9070: ShaderPrep out of memory (2026-11-29); tested on NVIDIA, not committed
+
+- **Report:** Trirod-ShaderPrep on an RX 9070 stopped at programs 85/87, pipelines 130/151 for 10 minutes, then the
+  driver's compiler aborted (`LLVM ERROR: out of memory`, exit 0xC0000409) once the catalog started.
+- **Cause:** every BRX (NVN's lowered `switch`) made every instruction a branch target: the dispatch loop
+  `for { switch (pc) }` with ~1400 cases and a computed jump. 436 of 2662 recorded shaders were in that loop only
+  because of BRX; NVIDIA copes, AMD's LLVM-based compiler does not. The table is in the shader's compiler constants
+  (c1, after the code): `IMNMX.U32` bound, `SHL`, `LDC c[0x1]`, `BRX`.
+- **Fix:** `translate.c` `brx_targets` / `maxwell_translate_c1` read the table and label only its targets (the
+  emitted BRX still reads c1 at run time; anything unrecognized keeps the old loop). c1 comes from guest memory in
+  game (`exec.c` get_program, compute), from the catalog in ShaderPrep (`vk_warm_c1_register` also offers it to
+  recorded programs with the same code), and from `<code>.c1` files the game now writes beside recorded code with
+  BRX (`warm_save_code`; `export_shader_warm.py` and `check_package.ps1` carry them). Recorded programs whose tables
+  are still unknown are left to the game by ShaderPrep ("N recorded programs left to the game"): the game builds
+  them with the tables, so the old build was never used.
+- **Second AMD bug, fixed:** 2969 of 3135 recipes were "invalid" on the RX 9070: NVIDIA-recorded recipes carry
+  `D24_UNORM_S8_UINT`, which AMD lacks. `get_pkey` now maps it to `vk_format(0x35)` (the game's own choice,
+  `textures.c` depth24_stencil8), so the keys match the draws' D32S8 targets; the `[warm]` line counts them.
+  Tested on the RTX 5060 with `EOWRECOMP_VK_D24=0` (the AMD path): ShaderPrep "0 invalid; 2969 depth24 stencil8
+  targets as D32S8" (the RX 9070's invalid count exactly), 2280 of 3119 pipelines built; the game on that cache read
+  the same 2969, 64 first draws reused prepared pipelines, and the prologue renders correctly.
+- **Tested (Windows, Vulkan, RTX 4060):** `test_translate` 5 BRX cases ok; 16000 random programs, MSL identical to
+  HEAD, 0 GLSL compile/validation failures (`REF=HEAD`: `652e234` is not in this history). Catalog: 1003/1003 vertex
+  shaders with BRX resolved (3 of 18 fragment/compute). ShaderPrep (scratch, repo catalog): 1718 shaders, 0 in the
+  dispatch loop, 2529/2529 catalog SPIR-V and 2516/2516 libraries, 131 s; 671 of 1847 recorded programs left to the
+  game. In game (dev install relinked, cold scratch cache, new save): the prologue dungeon renders correctly
+  (Link, plants, torches, HUD); 21 `.c1` files written.
+- **Not tested:** AMD (no card here), Metal (`renderer.m` still calls `maxwell_translate`: unchanged behavior),
+  the user's full extracted catalog (7405 pairs).
+- **Next:** play a session with this build and run `tools\export_shader_warm.py` so the shared warm set gets its
+  `.c1` files back (until then those 671 programs build in game); have the AMD player run ShaderPrep again and send
+  the log (expect "0 invalid; 2969 depth24 stencil8 targets as D32S8" and no stall). The catalog only scans raw BNSH: 2352 of 2639 recorded code records aren't in it.
 
 ## Player reports (2026-11-27): update NSP / "prod.keys not valid", Chinese shown as Japanese, launcher clarity; tested, not committed
 

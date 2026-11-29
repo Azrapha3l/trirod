@@ -2430,6 +2430,7 @@ static bool fmt_ok(VkFormat f, VkFormatFeatureFlags need, bool vertex) {
     return ((vertex ? fp.bufferFeatures : fp.optimalTilingFeatures) & need) == need;
 }
 
+static int warm_d24_mapped;  // recipes whose D24S8 target became this device's D32S8 (get_pkey)
 static bool get_pkey(const uint8_t **r, PipeKey *k) {
     memset(k, 0, sizeof *k);  // (as draw_: padding included, the key is hashed bytewise)
     uint8_t f[4];
@@ -2452,6 +2453,15 @@ static bool get_pkey(const uint8_t **r, PipeKey *k) {
     k->a2c = f[1];
     k->topo_class = f[2];
     k->poly_fill = f[3];
+    // The game's DEPTH24_STENCIL8 is D24_UNORM_S8_UINT where the GPU has it and D32_SFLOAT_S8_UINT elsewhere (AMD:
+    // textures.c depth24_stencil8). Portable recipes recorded on NVIDIA carry D24S8: on an RX 9070, 2969 of 3135 were
+    // dropped as "invalid or for formats this GPU lacks". Map them to the format this device's draws use, so their
+    // keys match (a recipe of a real D32S8 target is the same pipeline and merges: vk_warm_start).
+    if ((k->depth == VK_FORMAT_D24_UNORM_S8_UINT || k->stencil == VK_FORMAT_D24_UNORM_S8_UINT) &&
+        vk_format(0x35) != VK_FORMAT_D24_UNORM_S8_UINT)
+        warm_d24_mapped++;  // (vk_warm_start's thread only)
+    if (k->depth == VK_FORMAT_D24_UNORM_S8_UINT) k->depth = vk_format(0x35);
+    if (k->stencil == VK_FORMAT_D24_UNORM_S8_UINT) k->stencil = vk_format(0x35);
     if (k->ncolor > 8 || (k->samples != 1 && k->samples != 2 && k->samples != 4 && k->samples != 8)) return false;
     if (k->topo_class > 2 || k->a2c > 1 || k->poly_fill > 1 || (k->used_streams >> 17)) return false;
     for (uint32_t i = 0; i < 8; i++) {
@@ -2976,8 +2986,10 @@ void vk_warm_start(void) {
     warm_read.pipelines = warm_npipes;
     warm_read.missing_code = missing;
     warm_read.invalid = bad;
-    LOG("[warm] %u recipes (%u shared): %d programs and %d pipelines to build (%d without cached code, %d invalid), read in %.0f ms\n",
-        count, warm_read.shared_recipes, warm_nprogs, warm_npipes, missing, bad, (SDL_GetTicksNS() - t0) / 1e6);
+    LOG("[warm] %u recipes (%u shared): %d programs and %d pipelines to build (%d without cached code, %d invalid; %d "
+        "depth24 stencil8 targets as %s), read in %.0f ms\n",
+        count, warm_read.shared_recipes, warm_nprogs, warm_npipes, missing, bad, warm_d24_mapped,
+        vk_format(0x35) == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8", (SDL_GetTicksNS() - t0) / 1e6);
     if (!warm_nprogs) return;
     warm_active = true;
     warm_t0 = SDL_GetTicksNS();

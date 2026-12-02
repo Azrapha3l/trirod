@@ -55,8 +55,13 @@ commit `faf094a`).
   Measured: a new game (empty save, scripted run, `EOWRECOMP_ACH_TRACE=1`) first sets bits 973, 61 and 55; by row those
   are MapIcon_09, FoxQuizClear01 and EvAreaA016, the same odd trio the user's v1.0.0 prologue saves have, and those
   saves read by row also show EvPrologue001, 002, 004, 005... (no permutation gives both). Some flags have unexpected
-  names (the Suthorn Ruins boss sets `EventTestBossDead`; `L001BossDead` / `L002BossDead` stay clear on saves past
-  those dungeons), so the dungeon conditions accept either flag.
+  names, so dungeon conditions come from saves either side of the event, not from the names: the Suthorn Ruins boss
+  sets `EvB_AreaBBossDead` (the user's saves 08:53 / 09:01 around that boss, 2026-12-01; its rooms are the `L002R…`
+  flags; `EventTestBossDead` stays clear), and Jabul is `EvB_ReconciliationConcert` (set on the save with Jabul done,
+  clear right after Suthorn). Earlier `EvB_AreaBBossDead` was taken for Jabul from a save with both done, and Jabul
+  unlocked at Suthorn. The Tri Rod is `EvWakingPasteLink` (on between the user's last save without an echo and the
+  first with one, 2026-11-29; `EventUseCopyRod` only comes after Suthorn). `L001BossDead` / `L002BossDead` stay clear on
+  saves past those dungeons.
 - `datasheets/*.gsheet` layout: "gsht", u32 2; +0x18 u32 field count; +0x20 u64 rows offset, u32 row count, u32 row
   size; field descriptors from +0x30 (0x30 bytes: name, type name, kind, offset in the row at +0x14, sub-field count
   at +0x1a and sub-field descriptors at +0x20 for inline structs). Strings are u64 file offsets.

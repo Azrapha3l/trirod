@@ -293,6 +293,7 @@ typedef struct {
     bool ok;            // the condition parsed (and its names exist in this copy of the game)
     uint16_t seen_false;  // per save-data object: false at least once since the last save load (the false -> true rule)
     int64_t unlocked;   // when (Unix time), 0 = not yet (achievements.txt)
+    bool sent;          // earned in this session: its event went to RecompLauncher
 } Ach;
 static Ach achs[] = {
 #define ACH(id, ev, ti, de, pts, cond) {id, ev, ti, de, pts, cond},
@@ -453,8 +454,8 @@ static void store_load(void) {
     if (!f) return;
     unsigned id;
     long long t;
-    while (fscanf(f, "%u %lld", &id, &t) == 2)
-        for (int a = 0; a < NACH; a++)
+    while (fscanf(f, "%u %lld", &id, &t) == 2)  // (a hand-written "0 <time>" marks the test one: a test of "earned again")
+        for (int a = 0; a < NALL; a++)
             if (achs[a].id == id && !achs[a].unlocked) achs[a].unlocked = t > 0 ? t : 1;
     fclose(f);
 }
@@ -505,11 +506,20 @@ void achievements_save_io(const char *path, uint64_t guest, uint64_t size, bool 
     if (!write) loaded = true;
 }
 
-static void unlock(Ach *h) {
+// Earned (false -> true seen in this session). RecompLauncher gets the event every time, also for an achievement
+// already in achievements.txt: one earned while playing without it (or on another account) then reaches it, and it
+// ignores the ones it has ("Firing an event twice is fine; an achievement unlocks once"). The local record and the
+// game's toast are for the first time only. Once per session: the launcher already has it after that.
+static void earn(Ach *h) {
+    h->sent = true;
+    rl_event(h->event, frame_now);
+    if (h->unlocked) {
+        LOG("[ach] earned again %u \"%s\" (%s): sent to RecompLauncher, already unlocked here\n", h->id, h->title, h->event);
+        return;
+    }
     h->unlocked = (int64_t)time(NULL);
     if (h->id) store_add(h);  // (the test one isn't kept)
     LOG("[ach] unlocked %u \"%s\" (%s)\n", h->id, h->title, h->event);
-    rl_event(h->event, frame_now);
     pthread_mutex_lock(&toast_lock);
     if (toast_len < TOAST_MAX) toast_q[(toast_head + toast_len++) % TOAST_MAX] = (int)(h - achs);
     pthread_mutex_unlock(&toast_lock);
@@ -546,9 +556,9 @@ static void check(void) {
         }
         for (int a = 0; a < NALL; a++) {
             Ach *h = &achs[a];
-            if (!h->ok || h->unlocked) continue;
+            if (!h->ok || h->sent) continue;
             if (!eval(h, img, &f, 0)) h->seen_false |= (uint16_t)(1u << i);
-            else if (h->seen_false >> i & 1) unlock(h);
+            else if (h->seen_false >> i & 1) earn(h);
         }
     }
 }

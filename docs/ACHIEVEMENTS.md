@@ -78,9 +78,12 @@ commit `faf094a`).
   when either is stale.
 - `runtime/achievements.c`: names from the player's own RomFS (GlobalFlags, CopyableActor); every 30 frames it
   evaluates each condition on the live save-data object (the one the last `main.bin` read went into / write came from).
-  An achievement unlocks when its condition is true after having been seen false since the last save load. Unlocks
-  are kept in `<save folder>/achievements.txt` (`<id> <unix time>`), sent to RecompLauncher (`event`), and shown as a
-  toast unless RecompLauncher said `quiet`. Cheats on: `casual` once.
+  An achievement is earned when its condition is true after having been seen false since the last save load. Each
+  time it's earned (once per session) its `event` goes to RecompLauncher, also when it's already in
+  `<save folder>/achievements.txt`: one earned without RecompLauncher still reaches it later, and the launcher ignores
+  ones it has. The first time only, it's written to `achievements.txt` (`<id> <unix time>`) and shown as a toast
+  (unless RecompLauncher said `quiet`). Tested: a seeded `0 <time>` line (the test achievement) gives the event, an
+  "earned again" log line and no toast. Cheats on: `casual` once.
 - The list's `voids` names the cheat keys of `eowrecomp.ini` (`cheat_rupees`, `cheat_health`, `cheat_energy`):
   RecompLauncher reads them when the session starts (a setting id of `recomplauncher.json` or a key of its config
   files, RecompLauncher `src-tauri/src/ach.rs` `voided`) and makes that session's unlocks Casual; a cheat switched on

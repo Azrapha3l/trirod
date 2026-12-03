@@ -10,7 +10,8 @@
       "formats": [
         { "type": "folder" },
         { "type": "file", "extensions": ["xci", "nsp", "nca"], "requires": ["keys"] }
-      ]
+      ],
+      "check": { "ids": ["01008CF01BAAC000"] }
     },
     {
       "id": "update",
@@ -19,7 +20,8 @@
       "optional": true,
       "formats": [{ "type": "file", "extensions": ["nsp"], "requires": ["keys"] }]
     },
-    { "id": "keys", "label": "Your Nintendo Switch prod.keys", "role": "key", "shared": "switch.prod-keys" }
+    { "id": "keys", "label": "Your Nintendo Switch prod.keys", "role": "key",
+      "formats": [{ "type": "file", "extensions": ["keys"] }] }
   ],
   "prepare": {
     "program": ["Trirod-Launcher.exe"],

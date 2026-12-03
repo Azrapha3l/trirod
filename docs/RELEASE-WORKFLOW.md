@@ -308,7 +308,7 @@ from one file, `recomplauncher.json`, at the top of the release zip. Its rules a
 How it maps onto the existing flow (no new program; the launcher's existing orchestration without its window):
 
 - **Inputs.** `game` takes a folder or a `.xci` / `.nsp` / `.nca`. `update` is the optional v1.1.0 `.nsp`. `keys` is
-  RecompLauncher's shared `switch.prod-keys`, asked for only when a package is picked (`requires`). RecompLauncher
+  the player's `prod.keys`, a `.keys` file picked for this game, asked for only when a package is picked (`requires`). RecompLauncher
   can't check a Switch package without keys, so there is no `check`. `trbuild` identifies the files by content and the
   setup step fails with its reason. There are no `dumps`: no verified size or CRC32 is known.
 - **Setup step (`prepare`).** It runs `Trirod-Launcher.exe --prepare --data {data} --game=<copy> --game-update=<update>

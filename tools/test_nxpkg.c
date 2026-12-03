@@ -277,6 +277,43 @@ static void test_bktr_tables(bool meta_layer) {
     remove(path);
 }
 
+// title.keys for a package with no usable ticket (title_key), on made-up keys: the file given (trbuild --title-keys,
+// what RecompLauncher passes) is used instead of the one beside prod.keys; NULL or "" falls back to that one. Under
+// RecompLauncher only the given file can work: its prod.keys is a private copy with nothing beside it.
+static void write_text(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    if (f) fputs(text, f), fclose(f);
+}
+static void test_title_keys(void) {
+    const char *dir = "build/test_nxpkg/tk", *prod = "build/test_nxpkg/tk/prod.keys";
+    const char *given = "build/test_nxpkg/given.keys", *other = "build/test_nxpkg/other.keys";
+    mkdir(dir, 0755);
+    write_text(prod, "titlekek_00 = 000102030405060708090a0b0c0d0e0f\n");
+    // <rights id> = <encrypted title key>: one value beside prod.keys, another in the given file
+    write_text("build/test_nxpkg/tk/title.keys", "0100abcd00000000000000000000000a = 11111111111111111111111111111111\n");
+    write_text(given, "0100ABCD00000000000000000000000A = 22222222222222222222222222222222\n");
+    write_text(other, "0100abcd00000000000000000000000b = 33333333333333333333333333333333\n");
+    Keys ks = {0};
+    ok_if("title.keys: read the made-up prod.keys", keys_load(prod, &ks));
+    static Nca nca;
+    unhex_s("0100abcd00000000000000000000000a", nca.hdr + 0x230);
+    Entries none = {0};  // (no .tik in the package)
+    uint8_t want_beside[16], want_given[16], out[16];
+    memset(want_beside, 0x11, 16), memset(want_given, 0x22, 16);
+    nx_aes128_ecb_decrypt(key_get(&ks, "titlekek_00", 16), want_beside, 16);
+    nx_aes128_ecb_decrypt(key_get(&ks, "titlekek_00", 16), want_given, 16);
+    bool personalized;
+    bool ok = title_key(&nca, -1, &none, &ks, prod, given, 0, out, &personalized);
+    ok_if("title.keys: the given file is used over the one beside prod.keys", ok && !memcmp(out, want_given, 16));
+    ok = title_key(&nca, -1, &none, &ks, prod, "", 0, out, &personalized);
+    ok_if("title.keys: an empty path falls back to the one beside prod.keys", ok && !memcmp(out, want_beside, 16));
+    ok = title_key(&nca, -1, &none, &ks, prod, NULL, 0, out, &personalized);
+    ok_if("title.keys: none given reads the one beside prod.keys, as before", ok && !memcmp(out, want_beside, 16));
+    ok = title_key(&nca, -1, &none, &ks, prod, other, 0, out, &personalized);
+    ok_if("title.keys: a given file without the rights ID fails (no silent fallback)", !ok && !personalized);
+    free(ks.k);
+}
+
 int main(int argc, char **argv) {
     uint8_t key[32], b[512];
     unhex_s("000102030405060708090a0b0c0d0e0f", key);
@@ -343,6 +380,7 @@ int main(int argc, char **argv) {
             printf("\n");
         }
     }
+    test_title_keys();
     test_bktr();
     test_bktr_tables(false);
     test_bktr_tables(true);

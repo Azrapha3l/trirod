@@ -9,7 +9,7 @@
       "label": "Your copy of The Legend of Zelda: Echoes of Wisdom, version 1.0.0 (title 01008CF01BAAC000): the .xci or .nsp, or a folder with its extracted exefs and romfs.",
       "formats": [
         { "type": "folder" },
-        { "type": "file", "extensions": ["xci", "nsp", "nca"], "requires": ["keys"] }
+        { "type": "file", "extensions": ["xci", "nsp", "nca"], "requires": ["keys", "title-keys"] }
       ]
     },
     {
@@ -17,13 +17,21 @@
       "label": "Optional: the game's version 1.1.0 update (.nsp). Without it the game builds as version 1.0.0.",
       "role": "update",
       "optional": true,
-      "formats": [{ "type": "file", "extensions": ["nsp"], "requires": ["keys"] }]
+      "formats": [{ "type": "file", "extensions": ["nsp"], "requires": ["keys", "title-keys"] }]
     },
-    { "id": "keys", "label": "Your Nintendo Switch prod.keys", "role": "key", "shared": "switch.prod-keys" }
+    { "id": "keys", "label": "Your Nintendo Switch prod.keys", "role": "key", "shared": "switch.prod-keys" },
+    {
+      "id": "title-keys",
+      "label": "Your Nintendo Switch title.keys",
+      "help": "Only needed if your NSPs lack their tickets.",
+      "role": "key",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["keys"] }]
+    }
   ],
   "prepare": {
     "program": ["Trirod-Launcher.exe"],
-    "args": ["--prepare", "--data", "{data}", "--game={input:game}", "--game-update={input:update}", "--keys={input:keys}"],
+    "args": ["--prepare", "--data", "{data}", "--game={input:game}", "--game-update={input:update}", "--keys={input:keys}", "--title-keys={input:title-keys}"],
     "label": "Building the game for PC from your copy (this takes a while)",
     "done": ["{data}/trirod-install.json"],
     "keeps_copy": true

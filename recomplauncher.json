@@ -10,7 +10,8 @@
       "formats": [
         { "type": "folder" },
         { "type": "file", "extensions": ["xci", "nsp", "nca"], "requires": ["keys"] }
-      ]
+      ],
+      "check": { "ids": ["01008CF01BAAC000"] }
     },
     {
       "id": "update",

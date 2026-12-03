@@ -312,12 +312,16 @@ How it maps onto the existing flow (no new program; the launcher's existing orch
   can't check a Switch package without keys, so there is no `check`. `trbuild` identifies the files by content and the
   setup step fails with its reason. There are no `dumps`: no verified size or CRC32 is known.
 - **Setup step (`prepare`).** It runs `Trirod-Launcher.exe --prepare --data {data} --game=<copy> --game-update=<update>
-  --keys=<prod.keys>`. This is `workflow()` without a window: `trbuild files` (with `--keys`, new in `trbuild`),
-  `trbuild code`, then `Trirod-ShaderPrep`.
+  --keys=<prod.keys> --title-keys=<title.keys>`. This is `workflow()` without a window: `trbuild files` (with
+  `--keys` and `--title-keys`, new in `trbuild`), `trbuild code`, then `Trirod-ShaderPrep`.
+  - `title-keys` is optional and asked for only when a package is picked (`requires`). RecompLauncher passes a private
+    copy of each keys file, so nothing sits beside its `prod.keys`: an NSP without its ticket (or with a personalized
+    one) needs `--title-keys`. RecompLauncher leaves the argument out when none is picked; an empty `--title-keys=`
+    counts as not given, and `title.keys` is then looked for beside `prod.keys` as before.
   - Progress goes to stdout as `progress <0..1> <stage: text>` lines, and the tools' output to stderr.
   - On failure it prints `Setup failed: <reason>` last and exits 1.
-  - The chosen files are stored in `trirod-launcher.ini` (`source`, `update`, `keys`), so the launcher's own window
-    shows and rebuilds the same selection.
+  - The chosen files are stored in `trirod-launcher.ini` (`source`, `update`, `keys`, `title_keys`), so the launcher's
+    own window shows and rebuilds the same selection.
   - It prints `progress 1 Already built` and exits 0 when the build state matches these tools and `trbuild check` says
     the extraction is current for the selection. RecompLauncher runs the step after every release.
   - `trirod-install.json` is the step's `done` file. It is deleted before a build and written only after a

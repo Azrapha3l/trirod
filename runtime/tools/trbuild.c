@@ -4,8 +4,10 @@
 // (runtime/gamebuild.c: trgen + zig cc into Trirod.dll and the runtime-only Trirod.exe). Progress goes out as the
 // protocol of runtime/tools/protocol.h (docs/TOOL-PROTOCOL.md); diagnostics go to stderr.
 //
-//   trbuild check --source <folder | .xci/.nsp/.nca> [--update <.nsp>] [--keys <prod.keys>] [--data <root>]
-//   trbuild files --source <...> [--update <.nsp>] [--keys <prod.keys>] [--data <root>] [--force]
+//   trbuild check --source <folder | .xci/.nsp/.nca> [--update <.nsp>] [--keys <prod.keys>] [--title-keys <title.keys>]
+//                 [--data <root>]
+//   trbuild files --source <...> [--update <.nsp>] [--keys <prod.keys>] [--title-keys <title.keys>] [--data <root>]
+//                 [--force]
 //                                                             stage "files": Preparing game files
 //   trbuild code  [--data <root>] [--jobs <n>]                stages "translate" and "compile"
 //   trbuild --version
@@ -204,9 +206,11 @@ static void keys_beside(Found *g, const char *file) {
 }
 
 // The source as given: a folder (searched), or a package file itself (its prod.keys beside it); plus the update the
-// player chose separately, if any. --keys names the player's keys file wherever it is (RecompLauncher passes its own
-// copy of the shared switch.prod-keys); then no prod.keys beside the packages is looked for.
-static const char *g_keys_arg;
+// player chose separately, if any. --keys names the player's keys file wherever it is (RecompLauncher passes a private
+// copy of the prod.keys picked for this game); then no prod.keys beside the packages is looked for. --title-keys does
+// the same for title.keys (nxpkg reads it for a package without a usable ticket); without it, or empty, nxpkg looks
+// for title.keys beside prod.keys, which RecompLauncher's copy never has.
+static const char *g_keys_arg, *g_title_keys_arg;
 static void locate(const char *source, const char *update, Found *g) {
     memset(g, 0, sizeof *g);
     g->base_ver = g->update_ver = -1;
@@ -237,7 +241,7 @@ static bool classify(Found *g, char *why, size_t n) {
         NxPackageInfo info;
         char err[256];
         bool chosen = g->update_arg[0] && import_path_same(g->pkg[i], g->update_arg);
-        if (!nx_identify(g->pkg[i], g->keys, &info, err, sizeof err)) {
+        if (!nx_identify(g->pkg[i], g->keys, g_title_keys_arg, &info, err, sizeof err)) {
             fprintf(stderr, "[trbuild] %s: %s\n", g->pkg[i], err);
             if (!first_error[0]) snprintf(first_error, sizeof first_error, "%s: %s", file_name(g->pkg[i]), err);
             if (chosen) snprintf(update_error, sizeof update_error, "the chosen update %s can't be read: %s", file_name(g->pkg[i]), err);
@@ -309,6 +313,8 @@ static const char *judge(Found *g, char *desc, size_t n) {
     if (g->npkg) {
         if (!g->keys[0]) return "no prod.keys beside the game package: put the keys file from your own Switch next to it";
         if (g_keys_arg && *g_keys_arg && !exists(g_keys_arg)) return "the keys file given with --keys is missing";
+        if (g_title_keys_arg && *g_title_keys_arg && !exists(g_title_keys_arg))
+            return "the title.keys file given with --title-keys is missing";
         static char why[700];
         if (!classify(g, why, sizeof why)) return why;
         if (g->update[0])
@@ -440,11 +446,12 @@ static int import_selection(const Found *g, const ImportRecord *want) {
                                    : "Extracting the game files from the package");
         uint64_t tid = 0;
         bool used_update = false;
-        fprintf(stderr, "[trbuild] extracting %s%s%s with %s into %s\n", g->base, g->update[0] ? " + " : "", g->update,
-                g->keys, IMPORT_TMP);
-        ok = g->update[0] ? nx_setup_update(g->base, g->update, g->keys, IMPORT_TMP, &tid, &used_update, bytes_progress,
-                                            why, sizeof why)
-                          : nx_setup(g->base, g->keys, IMPORT_TMP, &tid, bytes_progress, why, sizeof why);
+        bool tk = g_title_keys_arg && *g_title_keys_arg;
+        fprintf(stderr, "[trbuild] extracting %s%s%s with %s%s%s into %s\n", g->base, g->update[0] ? " + " : "", g->update,
+                g->keys, tk ? " and " : "", tk ? g_title_keys_arg : "", IMPORT_TMP);
+        ok = g->update[0] ? nx_setup_update(g->base, g->update, g->keys, g_title_keys_arg, IMPORT_TMP, &tid, &used_update,
+                                            bytes_progress, why, sizeof why)
+                          : nx_setup(g->base, g->keys, g_title_keys_arg, IMPORT_TMP, &tid, bytes_progress, why, sizeof why);
         if (ok && (tid != TITLE_ID || (g->update[0] && !used_update))) {
             fprintf(stderr, "[trbuild] title %016llx, update used: %d\n", (unsigned long long)tid, used_update);
             snprintf(why, sizeof why, "the chosen packages didn't produce Echoes of Wisdom %s files", want->version);
@@ -628,7 +635,8 @@ static int cmd_code(int jobs) {
 }
 
 static int usage(void) {
-    fprintf(stderr, "usage: trbuild check|files|code [--source <path>] [--update <.nsp>] [--keys <prod.keys>] [--data <root>] [--jobs <n>] [--force]\n"
+    fprintf(stderr, "usage: trbuild check|files|code [--source <path>] [--update <.nsp>] [--keys <prod.keys>] [--title-keys <title.keys>]\n"
+                    "                        [--data <root>] [--jobs <n>] [--force]\n"
                     "       trbuild --version\n");
     return 2;
 }
@@ -648,6 +656,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--source") && i + 1 < argc) source = argv[++i];
         else if (!strcmp(argv[i], "--update") && i + 1 < argc) update = argv[++i];
         else if (!strcmp(argv[i], "--keys") && i + 1 < argc) g_keys_arg = argv[++i];
+        else if (!strcmp(argv[i], "--title-keys") && i + 1 < argc) g_title_keys_arg = argv[++i];
         else if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!strcmp(argv[i], "--jobs") && i + 1 < argc) jobs = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--force")) force = true;
@@ -665,6 +674,9 @@ int main(int argc, char **argv) {
     if (update && *update && _fullpath(update_abs, update, sizeof update_abs)) update = update_abs;
     static char keys_abs[1100];
     if (g_keys_arg && *g_keys_arg && _fullpath(keys_abs, g_keys_arg, sizeof keys_abs)) g_keys_arg = keys_abs;
+    static char title_keys_abs[1100];
+    if (g_title_keys_arg && *g_title_keys_arg && _fullpath(title_keys_abs, g_title_keys_arg, sizeof title_keys_abs))
+        g_title_keys_arg = title_keys_abs;
     tp_event("protocol %d trbuild %s", TOOL_PROTOCOL, TRIROD_VERSION);
     rt_paths_init();
     if (strcmp(cmd, "check") && !gamebuild_available()) {

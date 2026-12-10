@@ -19,7 +19,7 @@
 //            default; with this it prints its build log there (the console it was started from, or a new one) and
 //            starts Trirod.exe with --console, which prints the game's detailed diagnostics to the same console.
 //
-//   Trirod-Launcher.exe --prepare --data <folder> [--game=<source>] [--game-update=<.nsp>] [--keys=<prod.keys>]
+//   Trirod-Launcher.exe --prepare --data <folder> [--game=<source>] [--game-update=<.nsp | .nup>] [--keys=<prod.keys>]
 //                       [--title-keys=<title.keys>]
 //   Trirod-Launcher.exe --play --data <folder>
 //     RecompLauncher's setup step and Play (recomplauncher.json, docs/RELEASE-WORKFLOW.md "RecompLauncher"), with no
@@ -1411,7 +1411,7 @@ static int prepare_mode(const std::string &source, const std::string &update, co
     // (an update alone was dropped here and the old extraction rebuilt: it patches the base package's own data, so it
     // can't be applied to extracted\; trbuild says the same for the window, UPDATE_NEEDS_BASE)
     if (source.empty() && !update.empty())
-        return fail("the update needs the base game package too: pick your base .xci / .nsp together with the update");
+        return fail("the update needs the base game package too: pick your base .nup / .xci / .nsp together with the update");
     if (!source.empty()) {
         g_config["source"] = source;
         g_config["update"] = update;
@@ -2011,7 +2011,7 @@ int main(int argc, char **argv) {
                              : !tools.present ? (g_dev ? "Build the local package first (setup/build.ps1)" : "The tools need to be downloaded")
                              // (said as the next thing to do: the window is a 1-2-3, choose -> build -> play)
                              : !can_build ? (val.running ? std::string("Checking your game files...")
-                                             : "Step 1: choose your base game (.xci / .nsp, with prod.keys next to it). "
+                                             : "Step 1: choose your base game (.nup, or .xci / .nsp with prod.keys next to it). "
                                                "Optional: add the v1.1.0 update with UPDATE NSP.")
                              : need_update ? "Update to install the latest version (" + not_ready + ")"
                              : "Step 2: press BUILD GAME (it takes a while, once per version). Then PLAY. (" +
@@ -2055,18 +2055,21 @@ int main(int argc, char **argv) {
         skin_text(update_line.c_str(), 178, 331, 410, 42, sx, sy, IM_COL32(245, 230, 194, 255), font, 24);
         // (a failed check is not necessarily the keys: an unsupported version or an update without its base fail the
         // same check, so this says "keys" only when the reason does, and the reason itself is shown under Next step.
-        // An ok check names "base game ..." for packages, read with the keys, and "extracted game files" without them.)
+        // An ok check names "base game ..." for packages, read with the keys, and ".nup: ..." or "extracted game files"
+        // without them.)
         bool keys_named = val.text.find("keys") != std::string::npos || val.text.find("decrypt") != std::string::npos ||
                           val.text.find("ticket") != std::string::npos;
         std::string keys_line = val.running ? "prod.keys: checking..."
                               : !val_current ? "prod.keys: checked when you build"
-                              : val.ok ? (val.text.rfind("base game", 0) == 0 ? "prod.keys: OK" : "prod.keys: not needed (extracted files)")
+                              : val.ok ? (val.text.rfind("base game", 0) == 0 ? "prod.keys: OK"
+                                        : val.text.rfind(".nup", 0) == 0 ? "prod.keys: not needed (.nup)"
+                                        : "prod.keys: not needed (extracted files)")
                               : keys_named ? "prod.keys: problem (see Next step)" : "prod.keys: not checked yet (see Next step)";
         skin_text(keys_line.c_str(),
                   178, 375, 620, 32, sx, sy, val_current && val.ok ? IM_COL32(84, 232, 207, 255) : IM_COL32(242, 226, 191, 255), font, 24);
 
-        static const SDL_DialogFileFilter filters[] = {{"Game package", "xci;nsp;nca"}};
-        static const SDL_DialogFileFilter update_filters[] = {{"Game update", "nsp"}};
+        static const SDL_DialogFileFilter filters[] = {{"Game package", "nup;xci;nsp;nca"}};
+        static const SDL_DialogFileFilter update_filters[] = {{"Game update", "nup;nsp"}};
         if (skin_button("CHOOSE GAME FOLDER...", "##pick-folder", 168, 422, 316, 65, sx, sy, !busy, serif, 24))
             SDL_ShowOpenFolderDialog(picked, NULL, win, NULL, false);
         if (skin_button("CHOOSE XCI / NSP...", "##pick-package", 516, 422, 302, 65, sx, sy, !busy, serif, 24))

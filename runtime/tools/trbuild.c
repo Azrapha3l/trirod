@@ -4,8 +4,13 @@
 // (runtime/gamebuild.c: trgen + zig cc into Trirod.dll and the runtime-only Trirod.exe). Progress goes out as the
 // protocol of runtime/tools/protocol.h (docs/TOOL-PROTOCOL.md); diagnostics go to stderr.
 //
-//   trbuild check --source <folder | .xci/.nsp/.nca> [--update <.nsp>] [--keys <prod.keys>] [--data <root>]
-//   trbuild files --source <...> [--update <.nsp>] [--keys <prod.keys>] [--data <root>] [--force]
+//   trbuild check --source <folder | .nup | .xci/.nsp/.nca> [--update <.nsp | .nup>] [--keys <prod.keys>]
+//                 [--title-keys <title.keys>] [--data <root>]
+//   trbuild files --source <...> [--update <.nsp | .nup>] [--keys <prod.keys>] [--title-keys <title.keys>]
+//                 [--data <root>] [--force]
+//
+// A .nup (runtime/tools/nup.h) is unencrypted: it needs no keys, and --keys / --title-keys are ignored for it. It can
+// hold the 1.1.0 update beside the base game; an update in a second .nup can be chosen with --update.
 //                                                             stage "files": Preparing game files
 //   trbuild code  [--data <root>] [--jobs <n>]                stages "translate" and "compile"
 //   trbuild --version
@@ -28,6 +33,7 @@
 #include "../platform.h"
 #include "../romfs_build.h"
 #include "import_state.h"
+#include "nup.h"
 #include "protocol.h"
 
 #ifndef TRIROD_VERSION
@@ -139,6 +145,10 @@ typedef struct {
     // classify(): the base and update by content, and their versions (VERSIONS index)
     char base[1100], update[1100];
     int base_ver, update_ver;
+    // a .nup: the chosen one (or the first in the chosen folder), and an update chosen as a .nup; nup_classify() picks
+    // the base package and the update package (in nup_update when chosen, else in nup; -1 = none)
+    char nup[1100], nup_update[1100];
+    int nup_base_pkg, nup_update_pkg;
 } Found;
 
 static void lower(char *s) { for (; *s; s++) *s = (char)tolower((unsigned char)*s); }
@@ -177,6 +187,8 @@ static void find_game(const char *dir, int depth, Found *g) {
         if (!strcmp(ext, ".nsz") || !strcmp(ext, ".xcz")) g->compressed = true;
         if ((!strcmp(ext, ".xci") || !strcmp(ext, ".nsp") || !strcmp(ext, ".nca")) && !S_ISDIR(st.st_mode))
             add_package(g, full);
+        if (!strcmp(ext, ".nup") && !S_ISDIR(st.st_mode) && !g->nup[0] && nup_is(full))
+            snprintf(g->nup, sizeof g->nup, "%s", full);
         if (!strcmp(name, "prod.keys") && !g->keys[0]) snprintf(g->keys, sizeof g->keys, "%s", full);
         if (S_ISDIR(st.st_mode)) {
             if (!strcmp(name, "romfs") && !g->romfs[0]) snprintf(g->romfs, sizeof g->romfs, "%s", full);
@@ -204,22 +216,29 @@ static void keys_beside(Found *g, const char *file) {
 }
 
 // The source as given: a folder (searched), or a package file itself (its prod.keys beside it); plus the update the
-// player chose separately, if any. --keys names the player's keys file wherever it is (RecompLauncher passes its own
-// copy of the shared switch.prod-keys); then no prod.keys beside the packages is looked for.
-static const char *g_keys_arg;
+// player chose separately, if any. --keys names the player's keys file wherever it is (RecompLauncher passes a private
+// copy of the prod.keys picked for this game); then no prod.keys beside the packages is looked for. --title-keys does
+// the same for title.keys (nxpkg reads it for a package without a usable ticket); without it, or empty, nxpkg looks
+// for title.keys beside prod.keys, which RecompLauncher's copy never has.
+static const char *g_keys_arg, *g_title_keys_arg;
 static void locate(const char *source, const char *update, Found *g) {
     memset(g, 0, sizeof *g);
     g->base_ver = g->update_ver = -1;
+    g->nup_base_pkg = g->nup_update_pkg = -1;
     if (g_keys_arg && *g_keys_arg) snprintf(g->keys, sizeof g->keys, "%s", g_keys_arg);
     if (is_dir(source)) find_game(source, 0, g);
+    else if (nup_is(source)) snprintf(g->nup, sizeof g->nup, "%s", source);  // (by its contents, whatever its name)
     else if (exists(source)) {
         add_package(g, source);
         keys_beside(g, source);
     }
     if (update && *update) {
         snprintf(g->update_arg, sizeof g->update_arg, "%s", update);
-        if (exists(update)) add_package(g, update);
-        keys_beside(g, update);
+        if (nup_is(update)) snprintf(g->nup_update, sizeof g->nup_update, "%s", update);
+        else {
+            if (exists(update)) add_package(g, update);
+            keys_beside(g, update);
+        }
     }
 }
 
@@ -237,7 +256,7 @@ static bool classify(Found *g, char *why, size_t n) {
         NxPackageInfo info;
         char err[256];
         bool chosen = g->update_arg[0] && import_path_same(g->pkg[i], g->update_arg);
-        if (!nx_identify(g->pkg[i], g->keys, &info, err, sizeof err)) {
+        if (!nx_identify(g->pkg[i], g->keys, g_title_keys_arg, &info, err, sizeof err)) {
             fprintf(stderr, "[trbuild] %s: %s\n", g->pkg[i], err);
             if (!first_error[0]) snprintf(first_error, sizeof first_error, "%s: %s", file_name(g->pkg[i]), err);
             if (chosen) snprintf(update_error, sizeof update_error, "the chosen update %s can't be read: %s", file_name(g->pkg[i]), err);
@@ -294,8 +313,106 @@ static bool classify(Found *g, char *why, size_t n) {
     return true;
 }
 
+// An update in a .nup: the game's program ID (as its main.npdm gives it) or that ID with 0x800 (the update's own
+// title ID, which a packer without the npdm uses)
+static bool nup_is_ours(const NupPackage *p) {
+    return p->title_id == TITLE_ID || (p->kind == NUP_UPDATE && p->title_id == (TITLE_ID | 0x800));
+}
+static int nup_version(const NupPackage *p) { return p->has_main ? version_index(p->main_build_id) : -1; }
+
+// The newest supported update in a .nup (an index, or -1); unsupported: the last unsupported one, by its build ID
+static int nup_find_update(const Nup *n, int *ver, char unsupported[17]) {
+    int best = -1;
+    *ver = -1, unsupported[0] = 0;
+    for (int i = 0; i < nup_count(n); i++) {
+        const NupPackage *p = nup_package(n, i);
+        if (p->kind != NUP_UPDATE || !nup_is_ours(p)) continue;
+        int v = nup_version(p);
+        if (v >= 0 && VERSIONS[v].update) {
+            if (v > *ver) best = i, *ver = v;
+        } else if (p->has_main) id_hex(p->main_build_id, unsupported);
+        else snprintf(unsupported, 17, "(no main)");
+    }
+    return best;
+}
+
+static void nup_log(const char *path, const Nup *n) {
+    static const char *const kinds[] = {"base", "update", "DLC", "DLC update", "system"};
+    for (int i = 0; i < nup_count(n); i++) {
+        const NupPackage *p = nup_package(n, i);
+        char hex[17] = "-";
+        if (p->has_main) id_hex(p->main_build_id, hex);
+        int v = nup_version(p);
+        fprintf(stderr, "[trbuild] %s: package %d: %s, title %016llx, version %u, main build id %s (%s)\n", path, i,
+                kinds[p->kind], (unsigned long long)p->title_id, p->version, hex, v >= 0 ? VERSIONS[v].version : "not a supported version");
+    }
+}
+
+// The base game in the .nup, and the update: the one in the .nup chosen as the update (--update), else the newest
+// supported one beside the base. An update this build doesn't support beside the base is left out with a warning
+// (a .nup can't be split by the player), so the game builds as v1.0.0; one chosen as the update fails instead.
+// false = no usable base or chosen update (why).
+static bool nup_classify(Found *g, char *why, size_t n) {
+    char err[300];
+    Nup *a = nup_open(g->nup, err, sizeof err);
+    if (!a) {
+        snprintf(why, n, "%s: %s", file_name(g->nup), err);
+        return false;
+    }
+    nup_log(g->nup, a);
+    bool other_title = false, any_update = false;
+    char unknown_base[17] = "";
+    for (int i = 0; i < nup_count(a); i++) {
+        const NupPackage *p = nup_package(a, i);
+        if (p->kind == NUP_UPDATE) any_update |= nup_is_ours(p);
+        if (p->kind != NUP_BASE) continue;
+        if (p->title_id != TITLE_ID) { other_title = true; continue; }
+        int v = nup_version(p);
+        if (v >= 0 && !VERSIONS[v].update) g->nup_base_pkg = i, g->base_ver = v;
+        else if (p->has_main) id_hex(p->main_build_id, unknown_base);
+        else snprintf(unknown_base, sizeof unknown_base, "(no main)");
+    }
+    char unsupported[17];
+    int ver;
+    int upd = g->nup_update[0] ? -1 : nup_find_update(a, &ver, unsupported);
+    nup_close(a);
+    if (g->nup_base_pkg < 0) {
+        if (unknown_base[0]) snprintf(why, n, "the base game in %s isn't v1.0.0, the base version this build supports (main build id %s)", file_name(g->nup), unknown_base);
+        else if (any_update) snprintf(why, n, "%s holds only an update: make the .nup from the base game too (the update may stay in it)", file_name(g->nup));
+        else if (other_title) snprintf(why, n, "%s isn't The Legend of Zelda: Echoes of Wisdom", file_name(g->nup));
+        else snprintf(why, n, "%s holds no base game", file_name(g->nup));
+        return false;
+    }
+    if (g->nup_update[0]) {
+        Nup *b = nup_open(g->nup_update, err, sizeof err);
+        if (!b) {
+            snprintf(why, n, "the chosen update %s can't be read: %s", file_name(g->nup_update), err);
+            return false;
+        }
+        nup_log(g->nup_update, b);
+        upd = nup_find_update(b, &ver, unsupported);
+        nup_close(b);
+        if (upd < 0) {
+            if (unsupported[0]) snprintf(why, n, "the update in %s has main build id %s, a version this build doesn't support (it supports %s)",
+                                         file_name(g->nup_update), unsupported, SUPPORTED);
+            else snprintf(why, n, "the chosen %s holds no update for Echoes of Wisdom", file_name(g->nup_update));
+            return false;
+        }
+    } else if (upd < 0 && unsupported[0]) {
+        tp_event("warn the update in %s is a version this build doesn't support (main build id %s): building v1.0.0 "
+                 "without it", file_name(g->nup), unsupported);
+    }
+    g->nup_update_pkg = upd;
+    g->update_ver = upd >= 0 ? ver : -1;
+    return true;
+}
+
 // NULL = usable (desc says what was found), else why not. Packages are identified by their contents here.
 static const char *judge(Found *g, char *desc, size_t n) {
+    // (a .nup update is the whole updated game's files, not a patch of the base package: it goes with a .nup base)
+    if (g->nup_update[0] && !g->nup[0])
+        return "an update given as a .nup goes with the base game as a .nup: choose your base game's .nup (or put both "
+               "in one .nup)";
     if (g->exefs[0] && g->romfs[0]) {
         // (an update chosen beside extracted files was ignored here before: the import then kept the old version)
         if (g->update_arg[0]) return UPDATE_NEEDS_BASE;
@@ -306,9 +423,24 @@ static const char *judge(Found *g, char *desc, size_t n) {
         snprintf(desc, n, "extracted game files: %s and %s (%s)", g->exefs, g->romfs, version);
         return NULL;
     }
+    if (g->nup[0]) {  // (no keys: a .nup is unencrypted)
+        if (g->update_arg[0] && !g->nup_update[0])
+            return "an update .nsp can't be applied to a .nup (it patches the base package's encrypted data): put the "
+                   "update in the .nup, or choose it as a .nup";
+        static char why[700];
+        if (!nup_classify(g, why, sizeof why)) return why;
+        if (g->nup_update_pkg >= 0)
+            snprintf(desc, n, ".nup: base game %s and update %s (%s%s%s)", VERSIONS[g->base_ver].version,
+                     VERSIONS[g->update_ver].version, file_name(g->nup), g->nup_update[0] ? " + " : "",
+                     g->nup_update[0] ? file_name(g->nup_update) : "");
+        else snprintf(desc, n, ".nup: base game %s (%s), no update", VERSIONS[g->base_ver].version, file_name(g->nup));
+        return NULL;
+    }
     if (g->npkg) {
         if (!g->keys[0]) return "no prod.keys beside the game package: put the keys file from your own Switch next to it";
         if (g_keys_arg && *g_keys_arg && !exists(g_keys_arg)) return "the keys file given with --keys is missing";
+        if (g_title_keys_arg && *g_title_keys_arg && !exists(g_title_keys_arg))
+            return "the title.keys file given with --title-keys is missing";
         static char why[700];
         if (!classify(g, why, sizeof why)) return why;
         if (g->update[0])
@@ -318,7 +450,7 @@ static const char *judge(Found *g, char *desc, size_t n) {
         return NULL;
     }
     if (g->compressed) return "compressed packages (.nsz / .xcz) can't be read: decompress them to .nsp / .xci first";
-    return "no game files found there: choose the folder (or the .xci / .nsp) that holds your copy of the game";
+    return "no game files found there: choose the folder (or the .nup / .xci / .nsp) that holds your copy of the game";
 }
 
 // The selection as an import record: what the extraction must come from to be current
@@ -329,6 +461,13 @@ static bool selection_record(const Found *g, ImportRecord *want) {
         snprintf(main, sizeof main, "%s/main", g->exefs);
         int ver;
         if (!file_stamp(main, &want->base) || !main_id(main, want->build_id, &ver) || ver < 0) return false;
+        snprintf(want->version, sizeof want->version, "%s", VERSIONS[ver].version);
+        return true;
+    }
+    if (g->nup[0]) {  // (the .nup files and the version they make; no keys file is part of it)
+        int ver = g->nup_update_pkg >= 0 ? g->update_ver : g->base_ver;
+        if (ver < 0 || !file_stamp(g->nup, &want->base) || !file_stamp(g->nup_update, &want->update)) return false;
+        id_hex(VERSIONS[ver].id, want->build_id);
         snprintf(want->version, sizeof want->version, "%s", VERSIONS[ver].version);
         return true;
     }
@@ -410,6 +549,38 @@ static const char *const IMPORT_SET[] = {"exefs", "romfs", "romfs.bin", "romfs.s
 #define IMPORT_TMP "extracted/.import"
 #define IMPORT_PREV "extracted/.previous"
 
+// A .nup's base game, then its update over it, into extracted/.import (the same exefs/ and romfs/ an extracted copy
+// has: the update's ExeFS replaces the base's, its RomFS files replace the base's files of the same path), then the
+// RomFS image from that tree. The tree is removed after the image is built: the game reads only romfs.bin.
+static bool nup_import(const Found *g, char *why, size_t n) {
+    bool update = g->nup_update_pkg >= 0;
+    Nup *a = nup_open(g->nup, why, n);
+    if (!a) return false;
+    span(0, update ? 0.3 : 0.45, "Unpacking the game files from the .nup");
+    fprintf(stderr, "[trbuild] unpacking %s package %d into %s\n", g->nup, g->nup_base_pkg, IMPORT_TMP);
+    bool ok = nup_extract(a, g->nup_base_pkg, IMPORT_TMP, bytes_progress, why, n);
+    if (ok && update) {
+        const char *from = g->nup_update[0] ? g->nup_update : g->nup;
+        Nup *b = g->nup_update[0] ? nup_open(from, why, n) : a;
+        ok = b != NULL;
+        if (ok && nup_package(b, g->nup_update_pkg)->exefs != 0xFFFFFFFFu) ok = rm_tree(IMPORT_TMP "/exefs");
+        if (ok) {
+            span(0.3, 0.45, "Unpacking the update from the .nup");
+            fprintf(stderr, "[trbuild] unpacking %s package %d over it\n", from, g->nup_update_pkg);
+            ok = nup_extract(b, g->nup_update_pkg, IMPORT_TMP, bytes_progress, why, n);
+        }
+        if (b && b != a) nup_close(b);
+    }
+    nup_close(a);
+    if (ok && !is_dir(IMPORT_TMP "/romfs")) snprintf(why, n, "the .nup holds no RomFS for the game"), ok = false;
+    if (ok) {
+        span(0.45, 0.85, "Building the game data image");
+        ok = romfs_build(IMPORT_TMP "/romfs", IMPORT_TMP "/romfs.bin", bytes_progress, why, n);
+    }
+    if (ok && !rm_tree(IMPORT_TMP "/romfs")) fprintf(stderr, "[trbuild] couldn't remove %s/romfs\n", IMPORT_TMP);
+    return ok;
+}
+
 // Import the selection into extracted/.import, check it, then swap it in. The old extraction stays until the new one
 // is complete: an import that fails (bad package, disk full, cancelled) leaves extracted/ as it was.
 static int import_selection(const Found *g, const ImportRecord *want) {
@@ -435,16 +606,19 @@ static int import_selection(const Found *g, const ImportRecord *want) {
             span(0.45, 0.85, "Building the game data image");
             ok = romfs_build(romfs, img, bytes_progress, why, sizeof why);
         }
+    } else if (g->nup[0]) {
+        ok = nup_import(g, why, sizeof why);
     } else {
         span(0, 0.85, g->update[0] ? "Extracting the game files from the base game and its update"
                                    : "Extracting the game files from the package");
         uint64_t tid = 0;
         bool used_update = false;
-        fprintf(stderr, "[trbuild] extracting %s%s%s with %s into %s\n", g->base, g->update[0] ? " + " : "", g->update,
-                g->keys, IMPORT_TMP);
-        ok = g->update[0] ? nx_setup_update(g->base, g->update, g->keys, IMPORT_TMP, &tid, &used_update, bytes_progress,
-                                            why, sizeof why)
-                          : nx_setup(g->base, g->keys, IMPORT_TMP, &tid, bytes_progress, why, sizeof why);
+        bool tk = g_title_keys_arg && *g_title_keys_arg;
+        fprintf(stderr, "[trbuild] extracting %s%s%s with %s%s%s into %s\n", g->base, g->update[0] ? " + " : "", g->update,
+                g->keys, tk ? " and " : "", tk ? g_title_keys_arg : "", IMPORT_TMP);
+        ok = g->update[0] ? nx_setup_update(g->base, g->update, g->keys, g_title_keys_arg, IMPORT_TMP, &tid, &used_update,
+                                            bytes_progress, why, sizeof why)
+                          : nx_setup(g->base, g->keys, g_title_keys_arg, IMPORT_TMP, &tid, bytes_progress, why, sizeof why);
         if (ok && (tid != TITLE_ID || (g->update[0] && !used_update))) {
             fprintf(stderr, "[trbuild] title %016llx, update used: %d\n", (unsigned long long)tid, used_update);
             snprintf(why, sizeof why, "the chosen packages didn't produce Echoes of Wisdom %s files", want->version);
@@ -628,7 +802,8 @@ static int cmd_code(int jobs) {
 }
 
 static int usage(void) {
-    fprintf(stderr, "usage: trbuild check|files|code [--source <path>] [--update <.nsp>] [--keys <prod.keys>] [--data <root>] [--jobs <n>] [--force]\n"
+    fprintf(stderr, "usage: trbuild check|files|code [--source <path>] [--update <.nsp | .nup>] [--keys <prod.keys>] [--title-keys <title.keys>]\n"
+                    "                        [--data <root>] [--jobs <n>] [--force]\n"
                     "       trbuild --version\n");
     return 2;
 }
@@ -648,6 +823,7 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--source") && i + 1 < argc) source = argv[++i];
         else if (!strcmp(argv[i], "--update") && i + 1 < argc) update = argv[++i];
         else if (!strcmp(argv[i], "--keys") && i + 1 < argc) g_keys_arg = argv[++i];
+        else if (!strcmp(argv[i], "--title-keys") && i + 1 < argc) g_title_keys_arg = argv[++i];
         else if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!strcmp(argv[i], "--jobs") && i + 1 < argc) jobs = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--force")) force = true;
@@ -665,6 +841,9 @@ int main(int argc, char **argv) {
     if (update && *update && _fullpath(update_abs, update, sizeof update_abs)) update = update_abs;
     static char keys_abs[1100];
     if (g_keys_arg && *g_keys_arg && _fullpath(keys_abs, g_keys_arg, sizeof keys_abs)) g_keys_arg = keys_abs;
+    static char title_keys_abs[1100];
+    if (g_title_keys_arg && *g_title_keys_arg && _fullpath(title_keys_abs, g_title_keys_arg, sizeof title_keys_abs))
+        g_title_keys_arg = title_keys_abs;
     tp_event("protocol %d trbuild %s", TOOL_PROTOCOL, TRIROD_VERSION);
     rt_paths_init();
     if (strcmp(cmd, "check") && !gamebuild_available()) {

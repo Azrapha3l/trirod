@@ -42,6 +42,10 @@ The launcher checks `tools\trirod-tools.json` (version, `gamelib_id`, `gamebuild
   present and no update is chosen. For a package, `prod.keys` must sit beside it. A failed check shows its own reason
   under *Next step*; the `prod.keys:` line says "problem" only when that reason is about the keys (an unsupported
   version or an update without its base used to show as "prod.keys: check failed").
+- **.nup:** a `.nup` (made with the NUP tool, https://github.com/a55uka/nup) is chosen with the package button or found
+  in the chosen folder. It is unencrypted, so no keys are read for it (`prod.keys: not needed (.nup)`). Its base game
+  is unpacked, then its v1.1.0 update over it when it holds one (or the update chosen as a second `.nup`), and the
+  RomFS image is built from that tree (`runtime/tools/nup.c`). An update `.nsp` can't be applied to a `.nup`.
 - **Update NSP:** always applied with the base package (`trbuild` refuses it beside extracted files or with no source:
   the update's RomFS relocates the base NCA's own encrypted data, not `romfs.bin`). A personalized ticket (title key
   type 1) is reported as such instead of decrypting with a wrong key.
@@ -307,17 +311,23 @@ from one file, `recomplauncher.json`, at the top of the release zip. Its rules a
 
 How it maps onto the existing flow (no new program; the launcher's existing orchestration without its window):
 
-- **Inputs.** `game` takes a folder or a `.xci` / `.nsp` / `.nca`. `update` is the optional v1.1.0 `.nsp`. `keys` is
-  RecompLauncher's shared `switch.prod-keys`, asked for only when a package is picked (`requires`). RecompLauncher
+- **Inputs.** `game` takes a `.nup` (listed first), a folder or a `.xci` / `.nsp` / `.nca`. `update` is the optional
+  v1.1.0 update, a `.nup` or an `.nsp`; when the player's `.nup` already holds it, RecompLauncher shows the row as
+  included and leaves `--game-update` out, and `trbuild` takes the update from the `.nup`. `keys` is RecompLauncher's
+  shared `switch.prod-keys`, asked for only when a package that needs it is picked (`requires`, never for a `.nup`). RecompLauncher
   can't check a Switch package without keys, so there is no `check`. `trbuild` identifies the files by content and the
   setup step fails with its reason. There are no `dumps`: no verified size or CRC32 is known.
 - **Setup step (`prepare`).** It runs `Trirod-Launcher.exe --prepare --data {data} --game=<copy> --game-update=<update>
-  --keys=<prod.keys>`. This is `workflow()` without a window: `trbuild files` (with `--keys`, new in `trbuild`),
-  `trbuild code`, then `Trirod-ShaderPrep`.
+  --keys=<prod.keys> --title-keys=<title.keys>`. This is `workflow()` without a window: `trbuild files` (with
+  `--keys` and `--title-keys`, new in `trbuild`), `trbuild code`, then `Trirod-ShaderPrep`.
+  - `title-keys` is optional and asked for only when a package is picked (`requires`). RecompLauncher passes a private
+    copy of each keys file, so nothing sits beside its `prod.keys`: an NSP without its ticket (or with a personalized
+    one) needs `--title-keys`. RecompLauncher leaves the argument out when none is picked; an empty `--title-keys=`
+    counts as not given, and `title.keys` is then looked for beside `prod.keys` as before.
   - Progress goes to stdout as `progress <0..1> <stage: text>` lines, and the tools' output to stderr.
   - On failure it prints `Setup failed: <reason>` last and exits 1.
-  - The chosen files are stored in `trirod-launcher.ini` (`source`, `update`, `keys`), so the launcher's own window
-    shows and rebuilds the same selection.
+  - The chosen files are stored in `trirod-launcher.ini` (`source`, `update`, `keys`, `title_keys`), so the launcher's
+    own window shows and rebuilds the same selection.
   - It prints `progress 1 Already built` and exits 0 when the build state matches these tools and `trbuild check` says
     the extraction is current for the selection. RecompLauncher runs the step after every release.
   - `trirod-install.json` is the step's `done` file. It is deleted before a build and written only after a

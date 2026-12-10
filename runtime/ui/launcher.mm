@@ -418,7 +418,7 @@ static void *extract_thread(void *) {
         set_job("Extracting the game files...");
         char why[256] = "";
         uint64_t tid = 0;
-        if (!nx_setup(package.c_str(), keys.c_str(), g_root.c_str(), &tid, package_progress, why, sizeof why)) {
+        if (!nx_setup(package.c_str(), keys.c_str(), NULL, g_root.c_str(), &tid, package_progress, why, sizeof why)) {
             fprintf(stderr, "[launcher] %s: %s\n", package.c_str(), why);
             why[0] = (char)toupper((unsigned char)why[0]);
             set_job("Those files can't be used", true, why);

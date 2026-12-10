@@ -19,7 +19,8 @@
 //            default; with this it prints its build log there (the console it was started from, or a new one) and
 //            starts Trirod.exe with --console, which prints the game's detailed diagnostics to the same console.
 //
-//   Trirod-Launcher.exe --prepare --data <folder> [--game=<source>] [--game-update=<.nsp>] [--keys=<prod.keys>]
+//   Trirod-Launcher.exe --prepare --data <folder> [--game=<source>] [--game-update=<.nsp | .nup>] [--keys=<prod.keys>]
+//                       [--title-keys=<title.keys>]
 //   Trirod-Launcher.exe --play --data <folder>
 //     RecompLauncher's setup step and Play (recomplauncher.json, docs/RELEASE-WORKFLOW.md "RecompLauncher"), with no
 //     window. --prepare runs the same build as Recompile and prints "progress <0..1> <text>" lines on stdout, the
@@ -1257,6 +1258,7 @@ static void workflow(bool update_first, Release rel) {
     // (the update goes even with no source: trbuild refuses it with why, instead of building the old version)
     if (!update.empty()) files.insert(files.end(), {"--update", update});
     if (!source.empty() && file_exists(g_config["keys"])) files.insert(files.end(), {"--keys", g_config["keys"]});
+    if (!source.empty() && file_exists(g_config["title_keys"])) files.insert(files.end(), {"--title-keys", g_config["title_keys"]});
     Run runs[] = {
         {"trbuild files", files},
         {"trbuild code", {g_paths.trbuild(), "code", "--data", g_paths.data}},
@@ -1304,6 +1306,7 @@ static void validate(std::string source, std::string update) {
     if (!source.empty()) argv.insert(argv.end(), {"--source", source});
     if (!update.empty()) argv.insert(argv.end(), {"--update", update});  // (alone: trbuild says it needs the base)
     if (!source.empty() && file_exists(g_config["keys"])) argv.insert(argv.end(), {"--keys", g_config["keys"]});
+    if (!source.empty() && file_exists(g_config["title_keys"])) argv.insert(argv.end(), {"--title-keys", g_config["title_keys"]});
     ToolResult r = run_tool("trbuild check", argv, g_paths.data);
     std::lock_guard<std::mutex> l(g_mu);
     g_valid.running = false;
@@ -1395,7 +1398,8 @@ enum { PLAY_NOT_BUILT = 20, PLAY_NO_START = 21, PLAY_BUSY = 22 };
 // --prepare: RecompLauncher's setup step. The same build as Recompile (workflow), from the files RecompLauncher
 // passes, which are also stored in trirod-launcher.ini so this launcher's own window shows the same choice. Without
 // --game (the player's copy is gone: recomplauncher.json keeps_copy) it builds from what extracted\ already holds.
-static int prepare_mode(const std::string &source, const std::string &update, const std::string &keys) {
+static int prepare_mode(const std::string &source, const std::string &update, const std::string &keys,
+                        const std::string &title_keys) {
     g_headless = true;
     auto fail = [](const std::string &why) {
         stdout_line("Setup failed: " + why);  // (printed last: RecompLauncher shows the player the last lines)
@@ -1407,11 +1411,12 @@ static int prepare_mode(const std::string &source, const std::string &update, co
     // (an update alone was dropped here and the old extraction rebuilt: it patches the base package's own data, so it
     // can't be applied to extracted\; trbuild says the same for the window, UPDATE_NEEDS_BASE)
     if (source.empty() && !update.empty())
-        return fail("the update needs the base game package too: pick your base .xci / .nsp together with the update");
+        return fail("the update needs the base game package too: pick your base .nup / .xci / .nsp together with the update");
     if (!source.empty()) {
         g_config["source"] = source;
         g_config["update"] = update;
         if (!keys.empty()) g_config["keys"] = keys; else g_config.erase("keys");
+        if (!title_keys.empty()) g_config["title_keys"] = title_keys; else g_config.erase("title_keys");
     } else g_config.erase("source"), g_config.erase("update");  // (no copy given: it is gone, so extracted\ is the source)
     config_save();
     reset_steps(false);
@@ -1784,7 +1789,7 @@ int main(int argc, char **argv) {
     std::string apply_dir, updated, update_error, update_from;
     DWORD wait_pid = 0;
     bool prepare = false, play_only = false, data_given = false;  // --prepare / --play: RecompLauncher's, no window
-    std::string game, game_update, keys;
+    std::string game, game_update, keys, title_keys;
     // "--name=value" or "--name value" (RecompLauncher passes optional files as one argument, flag and path together)
     auto value = [&](int &i, const char *name, std::string &out) {
         size_t n = strlen(name);
@@ -1795,7 +1800,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--prepare")) prepare = true;
         else if (!strcmp(argv[i], "--play")) play_only = true;
-        else if (value(i, "--game", game) || value(i, "--game-update", game_update) || value(i, "--keys", keys)) {}
+        else if (value(i, "--game", game) || value(i, "--game-update", game_update) || value(i, "--keys", keys) ||
+                 value(i, "--title-keys", title_keys)) {}
         else if (!strcmp(argv[i], "--dev")) g_dev = true;
         else if (!strcmp(argv[i], "--recompile")) auto_recompile = true;
         else if (!strcmp(argv[i], "--prepare-shaders")) auto_shaders = true;
@@ -1827,7 +1833,7 @@ int main(int argc, char **argv) {
         CreateDirectoryW(widen(g_paths.data).c_str(), NULL);
         config_load();
         if (prepare) return prepare_mode(game.empty() ? "" : full_path(game), game_update.empty() ? "" : full_path(game_update),
-                                         keys.empty() ? "" : full_path(keys));
+                                         keys.empty() ? "" : full_path(keys), title_keys.empty() ? "" : full_path(title_keys));
         return play_mode();
     }
     if (!single_instance(updated.empty() && update_error.empty() ? 0 : 15000)) {
@@ -2005,7 +2011,7 @@ int main(int argc, char **argv) {
                              : !tools.present ? (g_dev ? "Build the local package first (setup/build.ps1)" : "The tools need to be downloaded")
                              // (said as the next thing to do: the window is a 1-2-3, choose -> build -> play)
                              : !can_build ? (val.running ? std::string("Checking your game files...")
-                                             : "Step 1: choose your base game (.xci / .nsp, with prod.keys next to it). "
+                                             : "Step 1: choose your base game (.nup, or .xci / .nsp with prod.keys next to it). "
                                                "Optional: add the v1.1.0 update with UPDATE NSP.")
                              : need_update ? "Update to install the latest version (" + not_ready + ")"
                              : "Step 2: press BUILD GAME (it takes a while, once per version). Then PLAY. (" +
@@ -2049,18 +2055,21 @@ int main(int argc, char **argv) {
         skin_text(update_line.c_str(), 178, 331, 410, 42, sx, sy, IM_COL32(245, 230, 194, 255), font, 24);
         // (a failed check is not necessarily the keys: an unsupported version or an update without its base fail the
         // same check, so this says "keys" only when the reason does, and the reason itself is shown under Next step.
-        // An ok check names "base game ..." for packages, read with the keys, and "extracted game files" without them.)
+        // An ok check names "base game ..." for packages, read with the keys, and ".nup: ..." or "extracted game files"
+        // without them.)
         bool keys_named = val.text.find("keys") != std::string::npos || val.text.find("decrypt") != std::string::npos ||
                           val.text.find("ticket") != std::string::npos;
         std::string keys_line = val.running ? "prod.keys: checking..."
                               : !val_current ? "prod.keys: checked when you build"
-                              : val.ok ? (val.text.rfind("base game", 0) == 0 ? "prod.keys: OK" : "prod.keys: not needed (extracted files)")
+                              : val.ok ? (val.text.rfind("base game", 0) == 0 ? "prod.keys: OK"
+                                        : val.text.rfind(".nup", 0) == 0 ? "prod.keys: not needed (.nup)"
+                                        : "prod.keys: not needed (extracted files)")
                               : keys_named ? "prod.keys: problem (see Next step)" : "prod.keys: not checked yet (see Next step)";
         skin_text(keys_line.c_str(),
                   178, 375, 620, 32, sx, sy, val_current && val.ok ? IM_COL32(84, 232, 207, 255) : IM_COL32(242, 226, 191, 255), font, 24);
 
-        static const SDL_DialogFileFilter filters[] = {{"Game package", "xci;nsp;nca"}};
-        static const SDL_DialogFileFilter update_filters[] = {{"Game update", "nsp"}};
+        static const SDL_DialogFileFilter filters[] = {{"Game package", "nup;xci;nsp;nca"}};
+        static const SDL_DialogFileFilter update_filters[] = {{"Game update", "nup;nsp"}};
         if (skin_button("CHOOSE GAME FOLDER...", "##pick-folder", 168, 422, 316, 65, sx, sy, !busy, serif, 24))
             SDL_ShowOpenFolderDialog(picked, NULL, win, NULL, false);
         if (skin_button("CHOOSE XCI / NSP...", "##pick-package", 516, 422, 302, 65, sx, sy, !busy, serif, 24))

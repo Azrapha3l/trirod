@@ -178,7 +178,7 @@ LAUNCHER_OBJ := $(B)/launcher/launcher_win.o $(B)/imgui/imgui.o $(B)/imgui/imgui
 OBJDUMP ?= objdump
 LAUNCHER_LDFLAGS := -fuse-ld=lld $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lwinhttp -lbcrypt -lshell32 -lole32 -luuid \
                     -Wl$(comma)--subsystem$(comma)windows
-TRBUILD_OBJ := $(B)/tools/trbuild.o $(B)/rt/gamebuild.o $(B)/rt/nxpkg.o $(B)/rt/romfs_build.o $(B)/rt/paths.o \
+TRBUILD_OBJ := $(B)/tools/trbuild.o $(B)/tools/nup.o $(B)/rt/gamebuild.o $(B)/rt/nxpkg.o $(B)/rt/romfs_build.o $(B)/rt/paths.o \
                $(B)/rt/platform/windows.o
 SHADERPREP_OBJ := $(B)/tools/shaderprep.o $(filter-out $(B)/rt/main_game.o,$(WIN_GAME_RUNTIME_OBJ))
 TOOL_DEFS := -DTRIROD_VERSION='"$(TRIROD_VERSION)"' -DGAMELIB_ID='"$(GAMELIB_ID)"' -DGAMEBUILD_ID='"$(GAMEBUILD_ID)"'
@@ -280,6 +280,9 @@ $(SETUP_EXE): $(LAUNCHER_OBJ)
 $(B)/tools/%.o: runtime/tools/%.c runtime/tools/protocol.h $(RT_HDRS) $(GAMELIB_SRCS) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(RTFLAGS) $(TOOL_DEFS) -c $< -o $@
+# (the .nup reader, with the zstd decoder it includes: third_party/zstd)
+$(B)/tools/trbuild.o $(B)/tools/nup.o: runtime/tools/nup.h
+$(B)/tools/nup.o: third_party/zstd/zstddeclib.c
 
 $(TRBUILD_EXE): $(TRBUILD_OBJ)
 	@mkdir -p $(dir $@)link

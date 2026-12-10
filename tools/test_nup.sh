@@ -1,0 +1,62 @@
+#!/bin/sh
+# tools/test_nup.sh: builds and runs tools/test_nup.c, then packs a made-up dump with the official NUP tool and checks
+# what the reader (runtime/tools/nup.c) writes out. The dump is a stand-in, no game data: exefs/main is only an NSO
+# header with the version's build ID (trbuild's VERSIONS) and main.npdm only the program ID; the RomFS files are
+# random and repeated bytes (stored raw and as zstd, one bigger than the reader's 1 MiB chunks), with the 1.1.0
+# update's files over the base's. NUP: the tool's command (default nup; from https://github.com/a55uka/nup,
+# pip install ./tools/nup there). Needs python3.
+set -e
+cd "$(dirname "$0")/.."
+O=build/test_nup
+NUP=${NUP:-nup}
+rm -rf $O && mkdir -p $O
+${CC:-clang} -O2 -Wall -o $O/test_nup tools/test_nup.c
+$O/test_nup
+
+D=$O/dump
+python3 -I - "$D" <<'EOF'
+import os, random, struct, sys
+d = sys.argv[1]
+random.seed(7)
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, 'wb').write(data)
+def exefs(root, build_id):
+    put(root + '/exefs/main', b'NSO0' + bytes(0x3c) + bytes.fromhex(build_id) + bytes(24) + bytes(0x200))
+    put(root + '/exefs/main.npdm', b'META' + bytes(0x7c) + b'ACI0' + bytes(0xc) + struct.pack('<Q', 0x01008CF01BAAC000) + bytes(0x30))
+base, upd = d + '/base', d + '/updates/65536'
+exefs(base, 'a581406bc9858651')
+exefs(upd, '9f221e1afa65ba54')
+put(base + '/exefs/subsdk0', b'only in the base ExeFS')
+put(base + '/romfs/Shader/random.bin', random.randbytes(2_500_000))
+put(base + '/romfs/Model/sub/big.dat', b'Echoes of Wisdom stand-in data ' * 100_000)
+put(base + '/romfs/readme.txt', b'base readme\n')
+put(base + '/romfs/empty.bin', b'')
+put(upd + '/romfs/readme.txt', b'readme from the update\n')
+put(upd + '/romfs/Model/new.txt', b'a file only the update has\n' * 50)
+EOF
+$NUP pack $D $O/game.nup -q
+$O/test_nup info $O/game.nup | tee $O/info.txt
+grep -q '^0 0 01008cf01baac000 a581406bc9858651 ' $O/info.txt && echo "ok   base package" || { echo "FAIL base package"; exit 1; }
+grep -q '^1 1 01008cf01baac000 9f221e1afa65ba54 ' $O/info.txt && echo "ok   update package" || { echo "FAIL update package"; exit 1; }
+
+# base, then the update over it as trbuild does (its ExeFS replaces the base's)
+$O/test_nup extract $O/game.nup 0 $O/out
+rm -rf $O/out/exefs
+$O/test_nup extract $O/game.nup 1 $O/out
+mkdir -p $O/want && cp -R $D/base/romfs $O/want/ && cp -R $D/updates/65536/romfs $D/updates/65536/exefs $O/want/
+diff -r $O/want $O/out && echo "ok   base + update written out" || { echo "FAIL base + update written out"; exit 1; }
+
+# damage: a byte of the table of contents, and one in the middle of the file data (the meta blocks come last)
+python3 -I -c "
+import sys
+b = bytearray(open(sys.argv[1], 'rb').read())
+t = bytearray(b); t[0x90] ^= 1; open(sys.argv[2], 'wb').write(t)
+x = bytearray(b); x[len(x) // 2] ^= 0x55; open(sys.argv[3], 'wb').write(x)
+" $O/game.nup $O/toc.nup $O/data.nup
+$O/test_nup info $O/toc.nup | grep -q 'SHA-256' && echo "ok   damaged table refused" || { echo "FAIL damaged table refused"; exit 1; }
+if $O/test_nup extract $O/data.nup 0 $O/bad >$O/bad.txt && $O/test_nup extract $O/data.nup 1 $O/bad >>$O/bad.txt; then
+    echo "FAIL damaged file refused"; exit 1
+fi
+cat $O/bad.txt && echo "ok   damaged file refused"
+echo "test_nup.sh: all passed"

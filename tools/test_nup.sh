@@ -4,7 +4,8 @@
 # header with the version's build ID (trbuild's VERSIONS) and main.npdm only the program ID; the RomFS files are
 # random and repeated bytes (stored raw and as zstd, one bigger than the reader's 1 MiB chunks), with the 1.1.0
 # update's files over the base's. NUP: the tool's command (default nup; from https://github.com/a55uka/nup,
-# pip install ./tools/nup there). Needs python3.
+# pip install ./tools/nup there). Needs python3 with that package and zstandard (the big-window case packs with
+# them).
 set -e
 cd "$(dirname "$0")/.."
 O=build/test_nup
@@ -46,6 +47,26 @@ rm -rf $O/out/exefs
 $O/test_nup extract $O/game.nup 1 $O/out
 mkdir -p $O/want && cp -R $D/base/romfs $O/want/ && cp -R $D/updates/65536/romfs $D/updates/65536/exefs $O/want/
 diff -r $O/want $O/out && echo "ok   base + update written out" || { echo "FAIL base + update written out"; exit 1; }
+
+# a packer with a bigger window than the official tool's (which stays within zstd's default 2^27): long-distance
+# matching with a 2^28 window, so a 200 MB file is one frame that declares its own size as its window
+mkdir -p $O/big/romfs $O/big/exefs && cp $D/base/exefs/* $O/big/exefs/
+python3 -I - $O/big $O/big.nup <<'PY'
+import os, sys, zstandard as Z
+import nup.pack
+src, out = sys.argv[1], sys.argv[2]
+data = os.urandom(1 << 20) * 200
+open(src + '/romfs/big.bin', 'wb').write(data)
+params = Z.ZstdCompressionParameters.from_level(3, window_log=28, enable_ldm=True)
+plain = Z.ZstdCompressor
+Z.ZstdCompressor = lambda level=3: plain(compression_params=params)
+nup.pack.pack(out, src)
+window = Z.get_frame_parameters(plain(compression_params=params).compress(data)).window_size
+print('frame window', window)
+sys.exit(window <= 1 << 27)
+PY
+$O/test_nup extract $O/big.nup 0 $O/out-big
+cmp $O/big/romfs/big.bin $O/out-big/romfs/big.bin && echo "ok   a frame with a window over 2^27" || { echo "FAIL a frame with a window over 2^27"; exit 1; }
 
 # damage: a byte of the table of contents, and one in the middle of the file data (the meta blocks come last)
 python3 -I -c "

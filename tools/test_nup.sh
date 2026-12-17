@@ -11,7 +11,7 @@ O=build/test_nup
 NUP=${NUP:-nup}
 rm -rf $O && mkdir -p $O
 ${CC:-clang} -O2 -Wall -o $O/test_nup tools/test_nup.c
-$O/test_nup
+TEST_NUP_DIR=$O $O/test_nup
 
 D=$O/dump
 python3 -I - "$D" <<'EOF'

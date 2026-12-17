@@ -326,8 +326,12 @@ typedef struct {
     size_t why_size;
 } Walk;
 
+// (like write_tree, each directory once: a table whose directories list the next one twice, 64 levels deep, would
+// otherwise be walked about 2^64 times here, before write_tree refuses it. Such a tree is counted short; write_tree
+// then fails on it.)
 static uint64_t tree_bytes(const Nup *n, uint32_t d, int depth) {
-    if (d == NONE || depth > 64) return 0;
+    if (d == NONE || depth > 64 || n->seen[d]) return 0;
+    n->seen[d] = 1;
     const uint8_t *dr = dir_rec(n, d);
     uint64_t first = rd32(dr + 8), count = rd32(dr + 12), sum = 0;
     for (uint64_t s = first; s < first + count; s++) {
@@ -339,7 +343,9 @@ static uint64_t tree_bytes(const Nup *n, uint32_t d, int depth) {
 
 uint64_t nup_bytes(const Nup *n, int i) {
     const NupPackage *p = nup_package(n, i);
-    return p ? tree_bytes(n, p->exefs, 0) + tree_bytes(n, p->romfs, 0) : 0;
+    if (!p) return 0;
+    memset(n->seen, 0, n->ndirs ? n->ndirs : 1);
+    return tree_bytes(n, p->exefs, 0) + tree_bytes(n, p->romfs, 0);
 }
 
 typedef struct {

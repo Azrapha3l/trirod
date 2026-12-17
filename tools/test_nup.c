@@ -21,6 +21,38 @@ static void sha_case(const char *what, const void *data, size_t len, const char 
     ok_if(what, !strcmp(hex, want));
 }
 
+static void put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> 8 * i); }
+static void put64(uint8_t *p, uint64_t v) { put32(p, (uint32_t)v), put32(p + 4, (uint32_t)(v >> 32)); }
+
+// A .nup whose table is well formed but whose RomFS tree isn't one: each of 64 directories lists the next one twice,
+// so a walk that doesn't stop at a directory it has seen visits about 2^64 of them (a damaged or crafted file)
+static bool write_repeat_nup(const char *path) {
+    enum { NDIRS = 66, NCHILD = 1 + 64 * 2 };
+    uint64_t pkgs = 0x30, dirs = pkgs + 0x40, children = dirs + NDIRS * 0x18, pool = children + NCHILD * 4;
+    uint64_t toc_size = pool + 1, blob = (0x80 + toc_size + 15) & ~15ull;
+    uint8_t *f = calloc(1, blob), *t = f + 0x80;
+    memcpy(t, "TOC\x01", 4);
+    put32(t + 4, 1), put64(t + 8, NDIRS), put64(t + 16, 0), put64(t + 0x18, pool), put64(t + 0x20, 1);
+    put64(t + pkgs, 0x01008CF01BAAC000ull), put32(t + pkgs + 8, 0), put32(t + pkgs + 12, NONE), put32(t + pkgs + 16, 1);
+    uint32_t slot = 0;
+    for (uint32_t d = 0; d < NDIRS; d++) {  // (0: the package root, holding romfs = 1; 1..64 list d+1 twice; 65 is empty)
+        uint8_t *dr = t + dirs + d * 0x18;
+        uint32_t count = d == 0 ? 1 : d < NDIRS - 1 ? 2 : 0;
+        put32(dr, 0), put32(dr + 4, 1), put32(dr + 8, slot), put32(dr + 12, count);
+        for (uint32_t k = 0; k < count; k++) put32(t + children + 4 * slot++, d + 1);
+    }
+    t[pool] = 'd';
+    memcpy(f, "NUP\x01", 4);
+    f[4] = 0x80;
+    put64(f + 8, 0x80), put64(f + 16, toc_size), put64(f + 0x38, blob), put64(f + 0x40, blob), put32(f + 0x48, 1);
+    nup_sha256(t, toc_size, f + 0x18);
+    FILE *o = fopen(path, "wb");
+    bool ok = o && fwrite(f, 1, blob, o) == blob;
+    if (o && fclose(o)) ok = false;
+    free(f);
+    return ok;
+}
+
 int main(int argc, char **argv) {
     char why[300] = "";
     if (argc >= 3 && !strcmp(argv[1], "info")) {
@@ -62,6 +94,20 @@ int main(int argc, char **argv) {
     ok_if("sha256 in pieces", !memcmp(h, w, 32));
     free(mil);
     ok_if("not a .nup refused", !nup_open(argv[0], why, sizeof why));
+
+    // a directory listed twice: counted once for progress (this returns at once), then refused when written out
+    char path[1100], out[1100];
+    const char *tmp = getenv("TEST_NUP_DIR") ? getenv("TEST_NUP_DIR") : ".";
+    snprintf(path, sizeof path, "%s/repeat.nup", tmp);
+    snprintf(out, sizeof out, "%s/repeat-out", tmp);
+    Nup *n = write_repeat_nup(path) ? nup_open(path, why, sizeof why) : NULL;
+    ok_if("repeated directories: the table opens", n != NULL);
+    if (n) {
+        ok_if("repeated directories: counted once", nup_bytes(n, 0) == 0);
+        ok_if("repeated directories: refused when written", !nup_extract(n, 0, out, NULL, why, sizeof why) && strstr(why, "malformed"));
+        nup_close(n);
+    }
+    remove(path);
     printf("%s\n", fails ? "FAILED" : "all passed");
     return fails != 0;
 }

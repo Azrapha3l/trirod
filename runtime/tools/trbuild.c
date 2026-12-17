@@ -551,7 +551,10 @@ static const char *const IMPORT_SET[] = {"exefs", "romfs", "romfs.bin", "romfs.s
 
 // A .nup's base game, then its update over it, into extracted/.import (the same exefs/ and romfs/ an extracted copy
 // has: the update's ExeFS replaces the base's, its RomFS files replace the base's files of the same path), then the
-// RomFS image from that tree. The tree is removed after the image is built: the game reads only romfs.bin.
+// RomFS image from that tree. A file the update no longer has stays from the base: a .nup update holds the whole
+// updated tree (NUP SPEC.md 3.1.4), so this is only a file the game no longer opens. Each file of the tree is removed
+// once it is in the image (romfs_build_moving), so on disk the setup needs about twice the game's size at most: the
+// earlier extraction, kept until this one is complete, and the tree turning into the image.
 static bool nup_import(const Found *g, char *why, size_t n) {
     bool update = g->nup_update_pkg >= 0;
     Nup *a = nup_open(g->nup, why, n);
@@ -575,7 +578,7 @@ static bool nup_import(const Found *g, char *why, size_t n) {
     if (ok && !is_dir(IMPORT_TMP "/romfs")) snprintf(why, n, "the .nup holds no RomFS for the game"), ok = false;
     if (ok) {
         span(0.45, 0.85, "Building the game data image");
-        ok = romfs_build(IMPORT_TMP "/romfs", IMPORT_TMP "/romfs.bin", bytes_progress, why, n);
+        ok = romfs_build_moving(IMPORT_TMP "/romfs", IMPORT_TMP "/romfs.bin", bytes_progress, why, n);
     }
     if (ok && !rm_tree(IMPORT_TMP "/romfs")) fprintf(stderr, "[trbuild] couldn't remove %s/romfs\n", IMPORT_TMP);
     return ok;

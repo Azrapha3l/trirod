@@ -10,18 +10,19 @@
 extern "C" {
 #endif
 
-// Setup: finds the program NCA in `package` (keys: the player's prod.keys; title.keys next to it or a ticket in the
-// NSP for titlekey-encrypted NCAs), writes its ExeFS files into <out_dir>/exefs/ and decrypted RomFS image into
-// <out_dir>/romfs.bin. progress may be NULL.
+// Setup: finds the program NCA in `package` (keys: the player's prod.keys; for titlekey-encrypted NCAs, a ticket in
+// the NSP, else title_keys, or with title_keys NULL or "" the title.keys next to prod.keys), writes its ExeFS files
+// into <out_dir>/exefs/ and decrypted RomFS image into <out_dir>/romfs.bin. progress may be NULL.
 // title_id: the program's, out (may be NULL). false = failed (why: a short message for the player).
 typedef void (*NxProgress)(uint64_t done, uint64_t total);
-bool nx_setup(const char *package, const char *keys, const char *out_dir, uint64_t *title_id, NxProgress progress, char *why,
-              size_t why_size);
+bool nx_setup(const char *package, const char *keys, const char *title_keys, const char *out_dir, uint64_t *title_id,
+              NxProgress progress, char *why, size_t why_size);
 // A base package and an update candidate, in either order (roles come from the program NCAs' contents): writes the
 // update's ExeFS and the BKTR-merged RomFS. When the candidate is not a patch of the same program (a DLC, another
 // game, unreadable), sets up the base alone like nx_setup and leaves *used_update false.
-bool nx_setup_update(const char *package_a, const char *package_b, const char *keys, const char *out_dir,
-                     uint64_t *title_id, bool *used_update, NxProgress progress, char *why, size_t why_size);
+bool nx_setup_update(const char *package_a, const char *package_b, const char *keys, const char *title_keys,
+                     const char *out_dir, uint64_t *title_id, bool *used_update, NxProgress progress, char *why,
+                     size_t why_size);
 
 // What a package holds, read from its program NCA (not its file name): the title, whether it is an update (a patch
 // program, BKTR RomFS), and its ExeFS main's build ID. Reads a few KB; writes nothing. false = unreadable (why).
@@ -30,7 +31,8 @@ typedef struct {
     bool is_patch, has_main;
     uint8_t main_build_id[32];
 } NxPackageInfo;
-bool nx_identify(const char *package, const char *keys, NxPackageInfo *info, char *why, size_t why_size);
+bool nx_identify(const char *package, const char *keys, const char *title_keys, NxPackageInfo *info, char *why,
+                 size_t why_size);
 
 typedef struct NxRomfs NxRomfs;
 // Used during setup to materialize the RomFS image from the package description. NULL = missing / changed (why).

@@ -20,6 +20,7 @@
 //            starts Trirod.exe with --console, which prints the game's detailed diagnostics to the same console.
 //
 //   Trirod-Launcher.exe --prepare --data <folder> [--game=<source>] [--game-update=<.nsp>] [--keys=<prod.keys>]
+//                       [--title-keys=<title.keys>]
 //   Trirod-Launcher.exe --play --data <folder>
 //     RecompLauncher's setup step and Play (recomplauncher.json, docs/RELEASE-WORKFLOW.md "RecompLauncher"), with no
 //     window. --prepare runs the same build as Recompile and prints "progress <0..1> <text>" lines on stdout, the
@@ -1257,6 +1258,7 @@ static void workflow(bool update_first, Release rel) {
     // (the update goes even with no source: trbuild refuses it with why, instead of building the old version)
     if (!update.empty()) files.insert(files.end(), {"--update", update});
     if (!source.empty() && file_exists(g_config["keys"])) files.insert(files.end(), {"--keys", g_config["keys"]});
+    if (!source.empty() && file_exists(g_config["title_keys"])) files.insert(files.end(), {"--title-keys", g_config["title_keys"]});
     Run runs[] = {
         {"trbuild files", files},
         {"trbuild code", {g_paths.trbuild(), "code", "--data", g_paths.data}},
@@ -1304,6 +1306,7 @@ static void validate(std::string source, std::string update) {
     if (!source.empty()) argv.insert(argv.end(), {"--source", source});
     if (!update.empty()) argv.insert(argv.end(), {"--update", update});  // (alone: trbuild says it needs the base)
     if (!source.empty() && file_exists(g_config["keys"])) argv.insert(argv.end(), {"--keys", g_config["keys"]});
+    if (!source.empty() && file_exists(g_config["title_keys"])) argv.insert(argv.end(), {"--title-keys", g_config["title_keys"]});
     ToolResult r = run_tool("trbuild check", argv, g_paths.data);
     std::lock_guard<std::mutex> l(g_mu);
     g_valid.running = false;
@@ -1395,7 +1398,8 @@ enum { PLAY_NOT_BUILT = 20, PLAY_NO_START = 21, PLAY_BUSY = 22 };
 // --prepare: RecompLauncher's setup step. The same build as Recompile (workflow), from the files RecompLauncher
 // passes, which are also stored in trirod-launcher.ini so this launcher's own window shows the same choice. Without
 // --game (the player's copy is gone: recomplauncher.json keeps_copy) it builds from what extracted\ already holds.
-static int prepare_mode(const std::string &source, const std::string &update, const std::string &keys) {
+static int prepare_mode(const std::string &source, const std::string &update, const std::string &keys,
+                        const std::string &title_keys) {
     g_headless = true;
     auto fail = [](const std::string &why) {
         stdout_line("Setup failed: " + why);  // (printed last: RecompLauncher shows the player the last lines)
@@ -1412,6 +1416,7 @@ static int prepare_mode(const std::string &source, const std::string &update, co
         g_config["source"] = source;
         g_config["update"] = update;
         if (!keys.empty()) g_config["keys"] = keys; else g_config.erase("keys");
+        if (!title_keys.empty()) g_config["title_keys"] = title_keys; else g_config.erase("title_keys");
     } else g_config.erase("source"), g_config.erase("update");  // (no copy given: it is gone, so extracted\ is the source)
     config_save();
     reset_steps(false);
@@ -1784,7 +1789,7 @@ int main(int argc, char **argv) {
     std::string apply_dir, updated, update_error, update_from;
     DWORD wait_pid = 0;
     bool prepare = false, play_only = false, data_given = false;  // --prepare / --play: RecompLauncher's, no window
-    std::string game, game_update, keys;
+    std::string game, game_update, keys, title_keys;
     // "--name=value" or "--name value" (RecompLauncher passes optional files as one argument, flag and path together)
     auto value = [&](int &i, const char *name, std::string &out) {
         size_t n = strlen(name);
@@ -1795,7 +1800,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--prepare")) prepare = true;
         else if (!strcmp(argv[i], "--play")) play_only = true;
-        else if (value(i, "--game", game) || value(i, "--game-update", game_update) || value(i, "--keys", keys)) {}
+        else if (value(i, "--game", game) || value(i, "--game-update", game_update) || value(i, "--keys", keys) ||
+                 value(i, "--title-keys", title_keys)) {}
         else if (!strcmp(argv[i], "--dev")) g_dev = true;
         else if (!strcmp(argv[i], "--recompile")) auto_recompile = true;
         else if (!strcmp(argv[i], "--prepare-shaders")) auto_shaders = true;
@@ -1827,7 +1833,7 @@ int main(int argc, char **argv) {
         CreateDirectoryW(widen(g_paths.data).c_str(), NULL);
         config_load();
         if (prepare) return prepare_mode(game.empty() ? "" : full_path(game), game_update.empty() ? "" : full_path(game_update),
-                                         keys.empty() ? "" : full_path(keys));
+                                         keys.empty() ? "" : full_path(keys), title_keys.empty() ? "" : full_path(title_keys));
         return play_mode();
     }
     if (!single_instance(updated.empty() && update_error.empty() ? 0 : 15000)) {

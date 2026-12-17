@@ -844,12 +844,13 @@ static size_t ticket_data_offset(uint32_t sig_type) {
     }
 }
 
-// The section key from the ticket (or title.keys). *personalized: the NSP's ticket for this rights ID is a
-// personalized one (title key type 1): its key block is RSA-OAEP encrypted for the console that bought the game, not
-// AES with titlekek, so it can't be read with prod.keys alone; taking its first 16 bytes gave a wrong key that showed
-// up as "ExeFS doesn't decrypt (wrong keys?)".
-static bool title_key(const Nca *nca, int fd, const Entries *files, const Keys *ks, const char *keys_path, int keygen,
-                      uint8_t out[16], bool *personalized) {
+// The section key from the ticket (or title.keys: title_keys when given, else the one beside prod.keys; RecompLauncher
+// passes a private copy of each keys file, so nothing sits beside its prod.keys). *personalized: the NSP's ticket for
+// this rights ID is a personalized one (title key type 1): its key block is RSA-OAEP encrypted for the console that
+// bought the game, not AES with titlekek, so it can't be read with prod.keys alone; taking its first 16 bytes gave a
+// wrong key that showed up as "ExeFS doesn't decrypt (wrong keys?)".
+static bool title_key(const Nca *nca, int fd, const Entries *files, const Keys *ks, const char *keys_path,
+                      const char *title_keys, int keygen, uint8_t out[16], bool *personalized) {
     const uint8_t *rights = nca->hdr + 0x230;
     uint8_t enc[16];
     bool found = false;
@@ -868,11 +869,14 @@ static bool title_key(const Nca *nca, int fd, const Entries *files, const Keys *
         if (tik[d + 0x141] != 0) { *personalized = true; continue; }  // (title.keys may still have it)
         memcpy(enc, tik + d + 0x40, 16), found = true;
     }
-    if (!found) {  // title.keys beside prod.keys: <rights id> = <encrypted title key>
+    if (!found) {  // title.keys: <rights id> = <encrypted title key>
         char tk[1200], name[33];
-        snprintf(tk, sizeof tk, "%s", keys_path);
-        char *sl = strrchr(tk, '/');
-        snprintf(sl ? sl + 1 : tk, sizeof tk - (sl ? (size_t)(sl + 1 - tk) : 0), "title.keys");
+        if (title_keys && *title_keys) snprintf(tk, sizeof tk, "%s", title_keys);
+        else {  // (none given: the one beside prod.keys)
+            snprintf(tk, sizeof tk, "%s", keys_path);
+            char *sl = strrchr(tk, '/');
+            snprintf(sl ? sl + 1 : tk, sizeof tk - (sl ? (size_t)(sl + 1 - tk) : 0), "title.keys");
+        }
         Keys t = {0};
         hex(name, rights, 16);
         if (keys_load(tk, &t)) {
@@ -909,8 +913,8 @@ static void program_close(NxProgram *p) {
 
 // Open one package's internal program NCA, independent of its filename. This also
 // handles an update NSP whose program NCA is title-key encrypted by its ticket.
-static bool program_open(const char *package, const char *keys_path, const Keys *ks, NxProgram *p, char *why,
-                         size_t why_size) {
+static bool program_open(const char *package, const char *keys_path, const char *title_keys, const Keys *ks,
+                         NxProgram *p, char *why, size_t why_size) {
     memset(p, 0, sizeof *p);
     p->fd = -1;
     p->fd = open_package(package);
@@ -951,7 +955,7 @@ static bool program_open(const char *package, const char *keys_path, const Keys 
     int keygen = gen ? gen - 1 : 0;
     if (memcmp(p->nca.hdr + 0x230, (const uint8_t[16]){0}, 16)) {
         bool personalized;
-        if (!title_key(&p->nca, p->fd, &p->files, ks, keys_path, keygen, p->nca.ctr_key, &personalized))
+        if (!title_key(&p->nca, p->fd, &p->files, ks, keys_path, title_keys, keygen, p->nca.ctr_key, &personalized))
             return WHY(personalized ? PERSONALIZED_TICKET : "package needs a title key not present in its ticket or title.keys");
     } else {
         char kn[48];
@@ -973,14 +977,15 @@ static bool program_is_patch(const NxProgram *p);
 // A package's program by content: title ID, whether it is a patch (BKTR RomFS), and the build ID of its ExeFS main
 // (the NSO header's module ID at 0x40). Reads the NCA header, the ExeFS directory and 0x60 bytes of main; nothing is
 // written. Used to tell base from update and v1.0.0 from v1.1.0 regardless of file names.
-bool nx_identify(const char *package, const char *keys_path, NxPackageInfo *info, char *why, size_t why_size) {
+bool nx_identify(const char *package, const char *keys_path, const char *title_keys, NxPackageInfo *info, char *why,
+                 size_t why_size) {
     memset(info, 0, sizeof *info);
     Keys ks = {0};
     if (!keys_load(keys_path, &ks)) return WHY("can't read the keys file");
     NxProgram p = {.fd = -1};
     bool ok = false;
     uint8_t *meta = NULL;
-    if (!program_open(package, keys_path, &ks, &p, why, why_size)) goto out;
+    if (!program_open(package, keys_path, title_keys, &ks, &p, why, why_size)) goto out;
     info->title_id = p.title_id;
     info->is_patch = program_is_patch(&p);
     uint8_t h[16];
@@ -1162,19 +1167,20 @@ static UpdateRoles update_roles(bool a_patch, bool b_ok, bool b_patch, uint64_t 
     return a_patch ? ROLES_B_BASE : ROLES_A_BASE;
 }
 
-bool nx_setup_update(const char *package_a, const char *package_b, const char *keys_path, const char *out_dir,
-                     uint64_t *title_id, bool *used_update, NxProgress progress, char *why, size_t why_size) {
+bool nx_setup_update(const char *package_a, const char *package_b, const char *keys_path, const char *title_keys,
+                     const char *out_dir, uint64_t *title_id, bool *used_update, NxProgress progress, char *why,
+                     size_t why_size) {
     if (used_update) *used_update = false;
     Keys ks = {0};
     if (!keys_load(keys_path, &ks)) return WHY("can't read the keys file");
     bool ok = false;
     NxProgram base = {.fd = -1}, update = {.fd = -1};
     NxRomfs *romfs = NULL;
-    if (!program_open(package_a, keys_path, &ks, &base, why, why_size)) goto out;
+    if (!program_open(package_a, keys_path, title_keys, &ks, &base, why, why_size)) goto out;
     // The second package is only a candidate (the builder picks it by size): a DLC, another game or a damaged file
     // there must not stop a base-only setup, so anything but an update falls back to nx_setup.
     char why_b[256] = "";
-    bool b_ok = program_open(package_b, keys_path, &ks, &update, why_b, sizeof why_b);
+    bool b_ok = program_open(package_b, keys_path, title_keys, &ks, &update, why_b, sizeof why_b);
     switch (update_roles(program_is_patch(&base), b_ok, b_ok && program_is_patch(&update), base.title_id,
                          update.title_id)) {
     case ROLES_A_BASE: break;
@@ -1184,7 +1190,7 @@ bool nx_setup_update(const char *package_a, const char *package_b, const char *k
                 b_ok ? "no relocation table in its RomFS" : why_b);
         program_close(&base), program_close(&update);
         free(ks.k);
-        return nx_setup(package_a, keys_path, out_dir, title_id, progress, why, why_size);
+        return nx_setup(package_a, keys_path, title_keys, out_dir, title_id, progress, why, why_size);
     case ROLES_BAD:
         WHY("the packages aren't a base program and its update (an update alone, two updates, or another program's)");
         goto out;
@@ -1246,8 +1252,8 @@ bool nx_romfs_extract(const char *src_path, const char *image_path, NxProgress p
     return ok;
 }
 
-bool nx_setup(const char *package, const char *keys_path, const char *out_dir, uint64_t *title_id, NxProgress progress,
-              char *why, size_t why_size) {
+bool nx_setup(const char *package, const char *keys_path, const char *title_keys, const char *out_dir, uint64_t *title_id,
+              NxProgress progress, char *why, size_t why_size) {
     Keys ks = {0};
     if (!keys_load(keys_path, &ks)) return WHY("can't read the keys file");
     bool ok = false;
@@ -1296,7 +1302,7 @@ bool nx_setup(const char *package, const char *keys_path, const char *out_dir, u
     static const uint8_t zero[16];
     if (memcmp(nca.hdr + 0x230, zero, 16)) {
         bool personalized;
-        if (!title_key(&nca, fd, &files, &ks, keys_path, keygen, nca.ctr_key, &personalized)) {
+        if (!title_key(&nca, fd, &files, &ks, keys_path, title_keys, keygen, nca.ctr_key, &personalized)) {
             WHY(personalized ? PERSONALIZED_TICKET : "the package needs a title key (no ticket in it, none in title.keys)");
             goto out;
         }

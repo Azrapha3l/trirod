@@ -42,6 +42,16 @@ The launcher checks `tools\trirod-tools.json` (version, `gamelib_id`, `gamebuild
   present and no update is chosen. For a package, `prod.keys` must sit beside it. A failed check shows its own reason
   under *Next step*; the `prod.keys:` line says "problem" only when that reason is about the keys (an unsupported
   version or an update without its base used to show as "prod.keys: check failed").
+- **.nup:** a `.nup` (made with the NUP tool, https://github.com/a55uka/nup, or another packer) is chosen with the
+  package button or found in the chosen folder. It is unencrypted, so no keys are read for it (`prod.keys: not needed
+  (.nup)`). Its base game is unpacked, then its v1.1.0 update over it when it holds one, and the RomFS image is built
+  from that tree (`runtime/tools/nup.c`). The update can also be a `.nup` of its own: chosen with **Update NSP**, or
+  beside the base game's `.nup` in the chosen folder (the `.nup` with the base game is the game; one with a newer
+  supported update than it holds is the update; two with the base game are refused with a reason; any other is left
+  out with a line in the build log). An update `.nsp` can't be applied to a `.nup`. Disk space: each file of the
+  unpacked tree is removed as soon as it is in the image, so the import never holds the tree and the image at once;
+  with the earlier extraction kept until the new one is complete, the data folder's drive needs about the game's size
+  free beyond the earlier extraction (as for the other sources).
 - **Update NSP:** always applied with the base package (`trbuild` refuses it beside extracted files or with no source:
   the update's RomFS relocates the base NCA's own encrypted data, not `romfs.bin`). A personalized ticket (title key
   type 1) is reported as such instead of decrypting with a wrong key.
@@ -307,8 +317,11 @@ from one file, `recomplauncher.json`, at the top of the release zip. Its rules a
 
 How it maps onto the existing flow (no new program; the launcher's existing orchestration without its window):
 
-- **Inputs.** `game` takes a folder or a `.xci` / `.nsp` / `.nca`. `update` is the optional v1.1.0 `.nsp`. `keys` is
-  the player's `prod.keys`, a `.keys` file picked for this game, asked for only when a package is picked (`requires`).
+- **Inputs.** `game` takes a `.nup` (listed first), a folder or a `.xci` / `.nsp` / `.nca`. `update` is the optional
+  v1.1.0 update, a `.nup` or an `.nsp`; when the player's `.nup` already holds it, RecompLauncher shows the row as
+  included and leaves `--game-update` out, and `trbuild` takes the update from the `.nup`. `keys` is
+  the player's `prod.keys`, a `.keys` file picked for this game, asked for only when a package that needs it is picked
+  (`requires`, never for a `.nup`).
   `check.ids` is the title ID, which RecompLauncher reads without keys (an NSP's ticket, an XCI's file name, an
   extracted game's `main.npdm`); a copy whose ID it can't read isn't refused. `trbuild` identifies the files by content
   and the setup step fails with its reason. There are no `dumps`: no verified size or CRC32 is known.

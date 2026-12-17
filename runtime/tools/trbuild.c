@@ -10,7 +10,8 @@
 //                 [--data <root>] [--force]
 //
 // A .nup (runtime/tools/nup.h) is unencrypted: it needs no keys, and --keys / --title-keys are ignored for it. It can
-// hold the 1.1.0 update beside the base game; an update in a second .nup can be chosen with --update.
+// hold the 1.1.0 update beside the base game; an update in a second .nup can be chosen with --update, or lie beside
+// the base game's .nup in a chosen folder (nup_pick).
 //                                                             stage "files": Preparing game files
 //   trbuild code  [--data <root>] [--jobs <n>]                stages "translate" and "compile"
 //   trbuild --version
@@ -136,6 +137,7 @@ static const char *extracted_state(void) {
 
 // ------------------------------------------------------------------ finding the game in what the player chose
 #define MAX_PACKAGES 16
+#define MAX_NUPS 8
 typedef struct {
     char exefs[1100], romfs[1100], keys[1100];
     char pkg[MAX_PACKAGES][1100];  // every .xci / .nsp / .nca found (what each is comes from classify)
@@ -145,10 +147,13 @@ typedef struct {
     // classify(): the base and update by content, and their versions (VERSIONS index)
     char base[1100], update[1100];
     int base_ver, update_ver;
-    // a .nup: the chosen one (or the first in the chosen folder), and an update chosen as a .nup; nup_classify() picks
-    // the base package and the update package (in nup_update when chosen, else in nup; -1 = none)
+    // a .nup: the chosen one (or in a chosen folder, the one with the base game: nup_pick), and an update chosen as a
+    // .nup (or beside the base in that folder); nup_classify() picks the base package and the update package (in
+    // nup_update when there is one, else in nup; -1 = none)
     char nup[1100], nup_update[1100];
     int nup_base_pkg, nup_update_pkg;
+    char nups[MAX_NUPS][1100];  // every .nup found in a chosen folder
+    int nnup;
 } Found;
 
 static void lower(char *s) { for (; *s; s++) *s = (char)tolower((unsigned char)*s); }
@@ -187,8 +192,10 @@ static void find_game(const char *dir, int depth, Found *g) {
         if (!strcmp(ext, ".nsz") || !strcmp(ext, ".xcz")) g->compressed = true;
         if ((!strcmp(ext, ".xci") || !strcmp(ext, ".nsp") || !strcmp(ext, ".nca")) && !S_ISDIR(st.st_mode))
             add_package(g, full);
-        if (!strcmp(ext, ".nup") && !S_ISDIR(st.st_mode) && !g->nup[0] && nup_is(full))
-            snprintf(g->nup, sizeof g->nup, "%s", full);
+        if (!strcmp(ext, ".nup") && !S_ISDIR(st.st_mode) && g->nnup < MAX_NUPS && nup_is(full)) {
+            if (!g->nup[0]) snprintf(g->nup, sizeof g->nup, "%s", full);
+            snprintf(g->nups[g->nnup++], sizeof g->nups[0], "%s", full);
+        }
         if (!strcmp(name, "prod.keys") && !g->keys[0]) snprintf(g->keys, sizeof g->keys, "%s", full);
         if (S_ISDIR(st.st_mode)) {
             if (!strcmp(name, "romfs") && !g->romfs[0]) snprintf(g->romfs, sizeof g->romfs, "%s", full);
@@ -348,6 +355,47 @@ static void nup_log(const char *path, const Nup *n) {
     }
 }
 
+// A chosen folder can hold several .nup files: the base game's and its update packed on its own, say. The one with
+// the game's base package is the game, and when no update was chosen (--update), a .nup beside it with a newer
+// supported update than the base's own .nup holds is used as the update. Other .nup files are left out with a line in
+// the log. Two with the base game: which one is meant can't be told, so the player is asked to keep one.
+// false = that (why); with no base game in any, nup stays the first found and nup_classify says what it holds.
+static bool nup_pick(Found *g, char *why, size_t n) {
+    int base = -1, base_update_ver = -1, upd = -1, upd_ver = -1;
+    for (int k = 0; k < g->nnup; k++) {
+        char err[300], unsupported[17];
+        Nup *a = nup_open(g->nups[k], err, sizeof err);
+        if (!a) {
+            fprintf(stderr, "[trbuild] %s: %s (left out)\n", g->nups[k], err);
+            continue;
+        }
+        bool has_base = false;
+        for (int i = 0; i < nup_count(a); i++)
+            has_base |= nup_package(a, i)->kind == NUP_BASE && nup_package(a, i)->title_id == TITLE_ID;
+        int ver, u = nup_find_update(a, &ver, unsupported);
+        nup_close(a);
+        if (has_base) {
+            if (base >= 0) {
+                snprintf(why, n, "the folder holds two .nup files with the base game (%s and %s): keep only one there, "
+                         "or choose the .nup itself", file_name(g->nups[base]), file_name(g->nups[k]));
+                return false;
+            }
+            base = k, base_update_ver = u >= 0 ? ver : -1;
+        } else if (u >= 0 && ver > upd_ver) {
+            if (upd >= 0) fprintf(stderr, "[trbuild] %s: an older update than %s (left out)\n", g->nups[upd], g->nups[k]);
+            upd = k, upd_ver = ver;
+        } else fprintf(stderr, "[trbuild] %s: no base game or newer supported update for Echoes of Wisdom (left out)\n", g->nups[k]);
+    }
+    if (base < 0) return true;
+    snprintf(g->nup, sizeof g->nup, "%s", g->nups[base]);
+    if (upd < 0 || g->nup_update[0]) return true;
+    if (upd_ver > base_update_ver) {
+        snprintf(g->nup_update, sizeof g->nup_update, "%s", g->nups[upd]);
+        fprintf(stderr, "[trbuild] using the update in %s beside %s\n", g->nup_update, g->nup);
+    } else fprintf(stderr, "[trbuild] %s: %s already holds that update (left out)\n", g->nups[upd], g->nup);
+    return true;
+}
+
 // The base game in the .nup, and the update: the one in the .nup chosen as the update (--update), else the newest
 // supported one beside the base. An update this build doesn't support beside the base is left out with a warning
 // (a .nup can't be split by the player), so the game builds as v1.0.0; one chosen as the update fails instead.
@@ -428,6 +476,7 @@ static const char *judge(Found *g, char *desc, size_t n) {
             return "an update .nsp can't be applied to a .nup (it patches the base package's encrypted data): put the "
                    "update in the .nup, or choose it as a .nup";
         static char why[700];
+        if (g->nnup > 1 && !nup_pick(g, why, sizeof why)) return why;
         if (!nup_classify(g, why, sizeof why)) return why;
         if (g->nup_update_pkg >= 0)
             snprintf(desc, n, ".nup: base game %s and update %s (%s%s%s)", VERSIONS[g->base_ver].version,

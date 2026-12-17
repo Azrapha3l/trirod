@@ -48,6 +48,18 @@ $O/test_nup extract $O/game.nup 1 $O/out
 mkdir -p $O/want && cp -R $D/base/romfs $O/want/ && cp -R $D/updates/65536/romfs $D/updates/65536/exefs $O/want/
 diff -r $O/want $O/out && echo "ok   base + update written out" || { echo "FAIL base + update written out"; exit 1; }
 
+# the base game and its update packed separately (a base-only .nup and an update-only one, as trbuild reads a base
+# .nup with an update .nup beside it or chosen with --update)
+mkdir -p $O/split-base $O/split-update
+cp -R $D/base $O/split-base/ && cp -R $D/updates $O/split-update/
+$NUP pack $O/split-base $O/base.nup -q && $NUP pack $O/split-update $O/update.nup -q
+$O/test_nup info $O/update.nup | tee $O/info-update.txt
+grep -q '^0 1 01008cf01baac000 9f221e1afa65ba54 ' $O/info-update.txt && echo "ok   update-only package" || { echo "FAIL update-only package"; exit 1; }
+$O/test_nup extract $O/base.nup 0 $O/out-split
+rm -rf $O/out-split/exefs
+$O/test_nup extract $O/update.nup 0 $O/out-split
+diff -r $O/want $O/out-split && echo "ok   base .nup + update .nup written out" || { echo "FAIL base .nup + update .nup written out"; exit 1; }
+
 # a packer with a bigger window than the official tool's (which stays within zstd's default 2^27): long-distance
 # matching with a 2^28 window, so a 200 MB file is one frame that declares its own size as its window
 mkdir -p $O/big/romfs $O/big/exefs && cp $D/base/exefs/* $O/big/exefs/

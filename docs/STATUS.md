@@ -1,7 +1,30 @@
 # Status
 
-Atualizado: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
+Atualizado: 2026-12-17 (v0.5.2 released; next section). Before: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
 D24S8 mapped to D32S8; tested on NVIDIA only, not committed). Before: 2026-11-27 (v0.4.3: RTX 5060 device loss in the Jabu-Jabu splash fixed - GLSL EXIT returns, tested in game. Before: player reports: update NSP without its base now explained instead of "prod.keys: check failed"; Chinese text fixed (zh-Hans / zh-Hant codes, per-type shared fonts), tested in game; launcher wording. Before: RecompLauncher support: `recomplauncher.json`, launcher `--prepare` / `--play`, `trbuild --keys`; checked outside RecompLauncher only. Optional cheats: health and Hero Power tested in game; GPL black screen found and fixed in the scratch test; cache identity, ShaderPrep progress, in-game preparation after a GPU change; waiting for the user's in-game confirmation).
+
+## v0.5.2 (2026-12-17): released on GitHub; update path not tried from an installed v0.5.1
+
+- **In it:** PRs #7 (RecompLauncher: `prod.keys` as a file picked per game, `check.ids` title ID) and #8
+  (`--title-keys` through the launcher, `trbuild` and nxpkg; `tools/test_nxpkg.c` passes, MSYS2 clang), merged with
+  the `recomplauncher.json` conflict resolved by keeping both. 277 new warm records (174 code, 103 `.c1`).
+  `gamebuild_id` changed (617a50de4f173f32): installs rebuild the game after updating.
+- **Checked:** `setup/deploy.ps1 -Version v0.5.2`, both package checks passed; the zip holds all 3,542 warm records
+  and the merged `recomplauncher.json`; its launcher reports `v0.5.2`; the downloaded assets match the built ones
+  (SHA-256 3d80470e...) and `releases/latest` is v0.5.2. Not done: the update path from an installed v0.5.1
+  (RELEASE-WORKFLOW step 4), and RecompLauncher itself.
+- **PR #12 (.nup packages): closed** with reasons on the PR: `tree_bytes()` in `nup.c` walks a malformed table
+  without a repeat check (practically endless), never run on a real `.nup`, zstd frames over a 128 MB window,
+  ~3x disk use.
+- **Issue #10 (Borrowed Blade / Taste Tester):** `Smoothie001` is clear in every save the user has (v1.0.0 and
+  v1.1.0); it appears once in `event/DekuMerchantBranchCommon.bfevfl`, set or tested unknown. `Ev_ChangeLink` is on in
+  every v1.1.0 save: likely the firing rule (form gained before achievements, or loaded with it). Next: a traced
+  session (`EOWRECOMP_ACH_TRACE=1`) making one smoothie, and ask the reporter when they got Swordfighter Form.
+- **Issue #11 (crash at start, v0.5.1):** guest `f_700008ac1c` sets up the font's alternate character U+25A1 at size
+  42; `f_700008e9f0` returns null because no font in the fallback list (`f_700008da70`) reports the glyph, and
+  `+0x38` of null is read. Every font `runtime/hle/pl.c` can pick has U+25A1; scratch boots with Arial as Standard and
+  with language `ko` didn't crash. Their `malgun.ttf` is a different version (13,457,164 bytes; here 13,459,196).
+  Needed from the reporter: the whole log (`[pl]` lines), game language, Windows edition, Malgun version.
 
 ## Achievements (2026-11-29): working in game (Vulkan; v1.0.0 and v1.1.0), not committed
 

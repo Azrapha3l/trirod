@@ -1446,7 +1446,17 @@ static int prepare_mode(const std::string &source, const std::string &update, co
         stdout_line("Full log: " + g_paths.logs() + "\\last-build.log");
         return fail(error.empty() ? "the build did not finish" : error);
     }
-    stdout_line("progress 1 Ready to play");
+    // (a warning from reading the game files goes on this line: RecompLauncher shows the player the last lines on
+    // stdout, and the @@warn itself is only on stderr among the tools' output. trbuild's one: an update in the .nup
+    // this build doesn't support, so the game was built as v1.0.0 without it.)
+    std::string ready = "Ready to play";
+    {
+        std::lock_guard<std::mutex> l(g_mu);
+        if (Step *files = step("files"))
+            for (auto &i : files->info)
+                if (i.rfind("Warning: ", 0) == 0) ready += ". " + i;
+    }
+    stdout_line("progress 1 " + ready);
     return 0;
 }
 

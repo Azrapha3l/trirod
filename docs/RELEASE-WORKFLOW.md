@@ -334,6 +334,9 @@ How it maps onto the existing flow (no new program; the launcher's existing orch
     counts as not given, and `title.keys` is then looked for beside `prod.keys` as before.
   - Progress goes to stdout as `progress <0..1> <stage: text>` lines, and the tools' output to stderr.
   - On failure it prints `Setup failed: <reason>` last and exits 1.
+  - On success the last line is `progress 1 Ready to play`, followed by a warning from reading the game files when
+    `trbuild files` gave one (on stderr only, that would be lost among the tools' output). Today that is an update in
+    the `.nup` this build doesn't support: the game is built as v1.0.0 without it.
   - The chosen files are stored in `trirod-launcher.ini` (`source`, `update`, `keys`, `title_keys`), so the launcher's
     own window shows and rebuilds the same selection.
   - It prints `progress 1 Already built` and exits 0 when the build state matches these tools and `trbuild check` says

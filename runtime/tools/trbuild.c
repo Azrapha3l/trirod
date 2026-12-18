@@ -447,8 +447,8 @@ static bool nup_classify(Found *g, char *why, size_t n) {
             return false;
         }
     } else if (upd < 0 && unsupported[0]) {
-        tp_event("warn the update in %s is a version this build doesn't support (main build id %s): building v1.0.0 "
-                 "without it", file_name(g->nup), unsupported);
+        tp_event("warn the update in %s is a version this build doesn't support (main build id %s): the game is built as "
+                 "v1.0.0 without it", file_name(g->nup), unsupported);
     }
     g->nup_update_pkg = upd;
     g->update_ver = upd >= 0 ? ver : -1;

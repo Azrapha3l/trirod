@@ -1,7 +1,28 @@
 # Status
 
-Atualizado: 2026-12-17 (v0.5.2 released; next section). Before: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
+Atualizado: 2026-12-18 (PR #13 .nup merged; next section). Before: 2026-12-17 (v0.5.2 released). Before: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
 D24S8 mapped to D32S8; tested on NVIDIA only, not committed). Before: 2026-11-27 (v0.4.3: RTX 5060 device loss in the Jabu-Jabu splash fixed - GLSL EXIT returns, tested in game. Before: player reports: update NSP without its base now explained instead of "prod.keys: check failed"; Chinese text fixed (zh-Hans / zh-Hant codes, per-type shared fonts), tested in game; launcher wording. Before: RecompLauncher support: `recomplauncher.json`, launcher `--prepare` / `--play`, `trbuild --keys`; checked outside RecompLauncher only. Optional cheats: health and Hero Power tested in game; GPL black screen found and fixed in the scratch test; cache identity, ShaderPrep progress, in-game preparation after a GPU change; waiting for the user's in-game confirmation).
+
+## .nup packages (2026-12-18): PR #13 merged (e7fe808); a real base-game .nup imported, game not built or run from it
+
+PR #13 (Xarishark, replaces #12) sets the game up from a `.nup` (NUP v1, https://github.com/a55uka/nup): no keys,
+the 1.1.0 update inside it or in a second `.nup`. Reader in `runtime/tools/nup.c`; zstd's single-file decoder in
+`third_party/zstd` (only trbuild uses it). The #12 review points are fixed (looping table, zstd window per file,
+the image built while the unpacked tree is removed, base + update `.nup` in one folder).
+
+Checked before merging:
+- `third_party/zstd/zstddeclib.c` and `LICENSE` are byte-identical to zstd v1.5.7 (commit f8745da, the tag's commit)
+  rebuilt with zstd's own `combine.sh` and the command in its README.
+- `tools/test_nup.c` and `tools/test_nup.sh` pass (Windows, MSYS2 UCRT64 clang, the official packer from a scratch
+  venv): stand-in base + update, split `.nup` files, a 2^28 window, damaged table / file / 1 GB window refused.
+- A real `.nup`: the v1.0.0 NSP unpacked with `tools/nca_extract.py` into a scratch folder on D:, packed with the
+  official tool (4.9 GB, 10,963 RomFS files). `trbuild check` says "base game v1.0.0, no update"; `trbuild files`
+  imports it in about a minute with no keys, leaves no `.import`, and the ExeFS and every RomFS file in the built
+  `romfs.bin` match the NSP's (SHA-256).
+
+Not tested: a real `.nup` with the 1.1.0 update (`nca_extract.py` doesn't apply the update's patch); the code stage
+and the game run from a `.nup` import; the launcher built with it (`setup/build.ps1`). Next: a full `setup/build.ps1`
+and a launcher run choosing a `.nup`, in a scratch `--data` folder.
 
 ## v0.5.2 (2026-12-17): released on GitHub; update path not tried from an installed v0.5.1
 

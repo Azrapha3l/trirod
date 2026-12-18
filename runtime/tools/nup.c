@@ -163,11 +163,15 @@ static bool file_stream(Nup *n, uint64_t fi, uint64_t limit, Sink sink, void *ct
     if (!limit) return true;
     uint8_t *in = malloc(CHUNK), *out = codec ? malloc(CHUNK) : NULL;
     ZSTD_DCtx *z = codec ? ZSTD_createDCtx() : NULL;
-    // Any window a frame can have. The decoder refuses one over 2^27 (128 MB) by default, and a frame holding a whole
-    // file whose window covers it (single segment) declares the file's size as its window: a packer with a big window
-    // or long-distance matching writes those for the game's large files. The official tool (level 3, up to 22: window
-    // 2^27 at most) stays within the default; other packers needn't. The decoder's buffer is at most the file's size.
-    bool ok = in && (!codec || (out && z && !ZSTD_isError(ZSTD_DCtx_setParameter(z, ZSTD_d_windowLogMax, ZSTD_WINDOWLOG_MAX))));
+    // A window up to the file's size (from the table), rounded up to a power of two, and never under zstd's default 2^27
+    // (128 MB). A frame holding a whole file whose window covers it (single segment) declares the file's size as its
+    // window: a packer with a big window or long-distance matching writes those for the game's large files. The official
+    // tool (level 3, up to 22: window 2^27 at most) stays within the default; other packers needn't. The limit is per
+    // file because a frame without a content size may declare any window, up to 2 GB, and the decoder allocates it before
+    // the first byte: a damaged or crafted small file is refused instead.
+    int window_log = 27;
+    while (window_log < ZSTD_WINDOWLOG_MAX && (1ull << window_log) < size) window_log++;
+    bool ok = in && (!codec || (out && z && !ZSTD_isError(ZSTD_DCtx_setParameter(z, ZSTD_d_windowLogMax, window_log))));
     uint64_t done = 0, read = 0;
     while (ok && done < limit) {
         size_t want = stored - read < CHUNK ? (size_t)(stored - read) : CHUNK;

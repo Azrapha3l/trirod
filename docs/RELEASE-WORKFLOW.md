@@ -37,23 +37,23 @@ The launcher checks `tools\trirod-tools.json` (version, `gamelib_id`, `gamebuild
   and `extracted\exefs\main` and `romfs.bin` exist. Then **Play** is shown, with **Build Game** (the recompile) as a
   secondary action. Otherwise the launcher shows **Build Game** and the reason, for example "Trirod.exe was built from
   another runtime". The *Next step* panel says what to do as a numbered step (1: choose the game, 2: Build Game).
-- **Game files:** **Choose game folder…** or **Choose .xci / .nsp…** stores the path in `trirod-launcher.ini` and runs
-  `trbuild check`. **Build Game** is enabled only when the check passes, or when valid extracted files are already
-  present and no update is chosen. For a package, `prod.keys` must sit beside it. A failed check shows its own reason
+- **Game files:** **Choose game folder…** or **Choose .xci / .nsp / .nup…** stores the path in `trirod-launcher.ini`
+  and runs `trbuild check`. **Build Game** is enabled only when the check passes, or when valid extracted files are
+  already present and no update is chosen. For a package, `prod.keys` must sit beside it. A failed check shows its own reason
   under *Next step*; the `prod.keys:` line says "problem" only when that reason is about the keys (an unsupported
   version or an update without its base used to show as "prod.keys: check failed").
 - **.nup:** a `.nup` (made with the NUP tool, https://github.com/a55uka/nup, or another packer) is chosen with the
   package button or found in the chosen folder. It is unencrypted, so no keys are read for it (`prod.keys: not needed
   (.nup)`). Its base game is unpacked, then its v1.1.0 update over it when it holds one, and the RomFS image is built
-  from that tree (`runtime/tools/nup.c`). The update can also be a `.nup` of its own: chosen with **Update NSP**, or
-  beside the base game's `.nup` in the chosen folder (the `.nup` with the base game is the game; one with a newer
+  from that tree (`runtime/tools/nup.c`). The update can also be a `.nup` of its own: chosen with **Update NSP /
+  NUP**, or beside the base game's `.nup` in the chosen folder (the `.nup` with the base game is the game; one with a newer
   supported update than it holds is the update; two with the base game are refused with a reason; any other is left
   out with a line in the build log). An update `.nsp` can't be applied to a `.nup`. Disk space: each file of the
   unpacked tree is removed as soon as it is in the image, so the import never holds the tree and the image at once;
   with the earlier extraction kept until the new one is complete, the data folder's drive needs about the game's size
   free beyond the earlier extraction (as for the other sources).
-- **Update NSP:** always applied with the base package (`trbuild` refuses it beside extracted files or with no source:
-  the update's RomFS relocates the base NCA's own encrypted data, not `romfs.bin`). A personalized ticket (title key
+- **Update NSP / NUP:** an update `.nsp` is always applied with the base package (`trbuild` refuses it beside
+  extracted files or with no source: the update's RomFS relocates the base NCA's own encrypted data, not `romfs.bin`). A personalized ticket (title key
   type 1) is reported as such instead of decrypting with a wrong key.
 - **Updates (release builds):** the launcher sends a GET to `https://api.github.com/repos/<UPDATE_REPO>/releases/latest`.
   It downloads the release's `trirod-release.json` asset and compares its `version` with the installed tools, using

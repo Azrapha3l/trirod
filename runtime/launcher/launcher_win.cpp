@@ -2022,7 +2022,7 @@ int main(int argc, char **argv) {
                              // (said as the next thing to do: the window is a 1-2-3, choose -> build -> play)
                              : !can_build ? (val.running ? std::string("Checking your game files...")
                                              : "Step 1: choose your base game (.nup, or .xci / .nsp with prod.keys next to it). "
-                                               "Optional: add the v1.1.0 update with UPDATE NSP.")
+                                               "Optional: add the v1.1.0 update with UPDATE NSP / NUP.")
                              : need_update ? "Update to install the latest version (" + not_ready + ")"
                              : "Step 2: press BUILD GAME (it takes a while, once per version). Then PLAY. (" +
                                    not_ready + ")";
@@ -2082,9 +2082,9 @@ int main(int argc, char **argv) {
         static const SDL_DialogFileFilter update_filters[] = {{"Game update", "nup;nsp"}};
         if (skin_button("CHOOSE GAME FOLDER...", "##pick-folder", 168, 422, 316, 65, sx, sy, !busy, serif, 24))
             SDL_ShowOpenFolderDialog(picked, NULL, win, NULL, false);
-        if (skin_button("CHOOSE XCI / NSP...", "##pick-package", 516, 422, 302, 65, sx, sy, !busy, serif, 24))
+        if (skin_button("CHOOSE XCI / NSP / NUP...", "##pick-package", 516, 422, 302, 65, sx, sy, !busy, serif, 24))
             SDL_ShowOpenFileDialog(picked, NULL, win, filters, 1, NULL, false);
-        if (skin_button("UPDATE NSP", "##pick-update", 596, 331, 174, 42, sx, sy, !busy, font, 24, IM_COL32(105, 212, 197, 255)))
+        if (skin_button("UPDATE NSP / NUP", "##pick-update", 596, 331, 174, 42, sx, sy, !busy, font, 24, IM_COL32(105, 212, 197, 255)))
             SDL_ShowOpenFileDialog(picked_update, NULL, win, update_filters, 1, NULL, false);
         if (!upd.empty() && skin_button("CLEAR", "##remove-update", 776, 331, 76, 42, sx, sy, !busy, font, 24, IM_COL32(255, 151, 125, 255))) {
             g_config.erase("update"); config_save(); start_validation(g_config["source"], "");

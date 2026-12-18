@@ -28,7 +28,7 @@ The Windows release is distributed as a tools package. The package contains the 
 1. Download `TriRod-<version>-Windows-x64.zip` from [Trirod Releases](https://github.com/Azrapha3l/trirod/releases/latest).
 2. Extract the **entire ZIP** to a writable folder of your choice. Keep the launcher, tools, and DLLs together in that folder.
 3. Run `Trirod-Launcher.exe`.
-4. In the launcher, choose the folder containing your game files, or choose your `.xci` / `.nsp` package. If you select a package, place `prod.keys` beside it. To play v1.1.0, also choose the update with **Update NSP**: an update is always applied together with the base `.xci` / `.nsp`, never to files that were already extracted.
+4. In the launcher, choose the folder containing your game files, or choose your `.xci` / `.nsp` package. If you select a package, place `prod.keys` beside it. To play v1.1.0, also choose the update with **Update NSP / NUP**: an update is always applied together with the base `.xci` / `.nsp`, never to files that were already extracted. A `.nup` package (made with [NUP](https://github.com/a55uka/nup) from your own copy) works too and needs no `prod.keys`: it can hold the 1.1.0 update beside the base game, or the update can be a `.nup` of its own, chosen with **Update NSP / NUP** or put beside the base game's `.nup` in the chosen folder.
 5. Select **Build Game**. The launcher shows progress while it reads the game files, translates and compiles the game code, links the runtime, and prepares shaders for your graphics device. If something is wrong with the chosen files, the reason is shown under *Next step*.
 6. When the build finishes, select **Play**.
 
@@ -40,7 +40,7 @@ By default, game files, saves, settings, and caches are stored alongside the lau
 
 ### With RecompLauncher
 
-Releases include a `recomplauncher.json` for [RecompLauncher](https://github.com/elripalda/RecompLauncher). There, you pick your game copy, the optional 1.1.0 update and your `prod.keys` on its setup screen. RecompLauncher runs the same build without a window, and **Play** starts the game. Saves, settings, and caches stay in the game's `recompdata` folder. RecompLauncher installs updates itself, so the launcher's own update check is off. This has not been tried in RecompLauncher yet: see [docs/RELEASE-WORKFLOW.md](docs/RELEASE-WORKFLOW.md).
+Releases include a `recomplauncher.json` for [RecompLauncher](https://github.com/elripalda/RecompLauncher). There, you pick your game copy (a `.nup`, or an `.xci` / `.nsp` with your `prod.keys`) and the optional 1.1.0 update on its setup screen. RecompLauncher runs the same build without a window, and **Play** starts the game. Saves, settings, and caches stay in the game's `recompdata` folder. RecompLauncher installs updates itself, so the launcher's own update check is off. This has not been tried in RecompLauncher yet: see [docs/RELEASE-WORKFLOW.md](docs/RELEASE-WORKFLOW.md).
 
 ## Building from source
 

@@ -147,7 +147,8 @@ static bool copy_data(FILE *out, const char *path, uint64_t size, uint8_t *buf, 
     return true;
 }
 
-bool romfs_build(const char *dir, const char *out_path, void (*progress)(uint64_t, uint64_t), char *why, size_t why_size) {
+static bool build(const char *dir, const char *out_path, bool consume, void (*progress)(uint64_t, uint64_t), char *why,
+                  size_t why_size) {
     #define FAIL(...) do { if (why) snprintf(why, why_size, __VA_ARGS__); goto fail; } while (0)
     bool ok = false;
     FILE *out = NULL;
@@ -234,6 +235,7 @@ bool romfs_build(const char *dir, const char *out_path, void (*progress)(uint64_
         if (f->data_off > pos && fwrite(zero, 1, (size_t)(f->data_off - pos), out) != f->data_off - pos)
             FAIL("write failed (disk full?)");
         if (!copy_data(out, f->path, f->size, buf, bufsize, &done, total, progress)) FAIL("can't copy %s", f->path);
+        if (consume) remove(f->path);  // (a scratch tree: its file is in the image now)
         pos = f->data_off + f->size;
     }
     uint64_t tail = dhash_off - DATA_START - pos;
@@ -251,6 +253,15 @@ fail:
     free_tree(root);
     return ok;
     #undef FAIL
+}
+
+bool romfs_build(const char *dir, const char *out_path, void (*progress)(uint64_t, uint64_t), char *why, size_t why_size) {
+    return build(dir, out_path, false, progress, why, why_size);
+}
+
+bool romfs_build_moving(const char *dir, const char *out_path, void (*progress)(uint64_t, uint64_t), char *why,
+                        size_t why_size) {
+    return build(dir, out_path, true, progress, why, why_size);
 }
 
 // ------------------------------------------------------------------ copying the player's folder

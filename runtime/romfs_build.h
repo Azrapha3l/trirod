@@ -15,6 +15,12 @@ extern "C" {
 bool romfs_build(const char *dir, const char *out, void (*progress)(uint64_t done, uint64_t total), char *why,
                  size_t why_size);
 
+// The same, removing each file of `dir` once its data is in the image: for a scratch tree (a .nup unpacked), so the
+// tree and the image never both take the game's size on disk. The folders are left; a failed build leaves the files
+// not yet copied.
+bool romfs_build_moving(const char *dir, const char *out, void (*progress)(uint64_t done, uint64_t total), char *why,
+                        size_t why_size);
+
 // Bytes of file data under dir (the image is about this plus its tables).
 uint64_t romfs_dir_bytes(const char *dir);
 

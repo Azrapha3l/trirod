@@ -1,6 +1,6 @@
 # Status
 
-Atualizado: 2026-12-18 (PR #13 .nup merged; next section). Before: 2026-12-17 (v0.5.2 released). Before: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
+Atualizado: 2026-12-18 (PR #13 .nup merged, next section; released as v0.5.3, gamebuild_id b5e80e2fd0e4e5ff, update path from v0.5.2 not tried). Before: 2026-12-17 (v0.5.2 released). Before: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
 D24S8 mapped to D32S8; tested on NVIDIA only, not committed). Before: 2026-11-27 (v0.4.3: RTX 5060 device loss in the Jabu-Jabu splash fixed - GLSL EXIT returns, tested in game. Before: player reports: update NSP without its base now explained instead of "prod.keys: check failed"; Chinese text fixed (zh-Hans / zh-Hant codes, per-type shared fonts), tested in game; launcher wording. Before: RecompLauncher support: `recomplauncher.json`, launcher `--prepare` / `--play`, `trbuild --keys`; checked outside RecompLauncher only. Optional cheats: health and Hero Power tested in game; GPL black screen found and fixed in the scratch test; cache identity, ShaderPrep progress, in-game preparation after a GPU change; waiting for the user's in-game confirmation).
 
 ## .nup packages (2026-12-18): PR #13 merged (e7fe808); a real base-game .nup imported, game not built or run from it

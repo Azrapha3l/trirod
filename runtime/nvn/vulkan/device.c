@@ -199,6 +199,24 @@ static void pick_device(void) {
     LOG("[vk] using %s\n", g_vk.props.deviceName);
 }
 
+static bool g_budget_ext;
+// After an out-of-memory error: each memory heap's use against its budget, into the log. With VK_EXT_memory_budget
+// these are the OS's numbers for the whole process; without it, only what VMA allocated, against 80% of the heap.
+void vk_memory_report(void) {
+    static int once;
+    if (once++ || !g_vk.vma) return;
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(g_vk.phys, &mp);
+    VmaBudget b[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(g_vk.vma, b);
+    LOG("[vk] memory when it ran out (%s):\n", g_budget_ext ? "the OS's budget" : "VMA's own allocations only");
+    for (uint32_t i = 0; i < mp.memoryHeapCount; i++)
+        LOG("[vk]   heap %u %s: %llu MB used of %llu MB budget (heap %llu MB; this renderer's blocks %llu MB)\n", i,
+            mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? "VRAM  " : "system",
+            (unsigned long long)(b[i].usage >> 20), (unsigned long long)(b[i].budget >> 20),
+            (unsigned long long)(mp.memoryHeaps[i].size >> 20), (unsigned long long)(b[i].statistics.blockBytes >> 20));
+}
+
 static bool g_fault_ext;
 // After VK_ERROR_DEVICE_LOST: what the driver says faulted (VK_EXT_device_fault), into the log.
 void vk_device_fault_report(void) {
@@ -364,6 +382,10 @@ static void create_device(void) {
     bool fault = has_ext(ep, ne, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);  // device-lost diagnostics (vk_device_fault_report)
     if (fault) ext[n_ext++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     g_fault_ext = fault;
+    // the OS's own budget and usage per heap (Windows: VRAM, and the shared system memory the GPU may use), for
+    // vk_memory_report: a laptop's out-of-memory crash said only "-2", which can mean either
+    g_budget_ext = has_ext(ep, ne, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (g_budget_ext) ext[n_ext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
     // EOWRECOMP_VK_CHECKPOINTS=1: a marker before every draw and dispatch (VK_NV_device_diagnostic_checkpoints); after
     // a device loss the driver says which markers the GPU had reached (vk_checkpoint_report). VK_EXT_device_fault only
     // gives a GPU address ("ip invalid" for the Jabu-Jabu splash hang), and submitting each pass on its own moved the
@@ -480,6 +502,7 @@ static void create_device(void) {
 
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.dev, .instance = g_vk.inst,
                                  .vulkanApiVersion = VK_API_VERSION_1_3};
+    if (g_budget_ext) ai.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
 #ifdef VK_NO_PROTOTYPES
     VmaVulkanFunctions vf = {.vkGetInstanceProcAddr = vkGetInstanceProcAddr, .vkGetDeviceProcAddr = vkGetDeviceProcAddr};
     ai.pVulkanFunctions = &vf;

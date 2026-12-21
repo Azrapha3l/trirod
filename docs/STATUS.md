@@ -1,7 +1,28 @@
 # Status
 
-Atualizado: 2026-12-18 (PR #13 .nup merged, next section; released as v0.5.3, gamebuild_id b5e80e2fd0e4e5ff, update path from v0.5.2 not tried). Before: 2026-12-17 (v0.5.2 released). Before: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
+Atualizado: 2026-12-21 (guest thread stacks only reserved on Windows: 15 GB -> 7 GB committed; next section). Before:
+2026-12-18 (PR #13 .nup merged; released as v0.5.3, gamebuild_id b5e80e2fd0e4e5ff, update path from v0.5.2 not tried). Before: 2026-12-17 (v0.5.2 released). Before: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
 D24S8 mapped to D32S8; tested on NVIDIA only, not committed). Before: 2026-11-27 (v0.4.3: RTX 5060 device loss in the Jabu-Jabu splash fixed - GLSL EXIT returns, tested in game. Before: player reports: update NSP without its base now explained instead of "prod.keys: check failed"; Chinese text fixed (zh-Hans / zh-Hant codes, per-type shared fonts), tested in game; launcher wording. Before: RecompLauncher support: `recomplauncher.json`, launcher `--prepare` / `--play`, `trbuild --keys`; checked outside RecompLauncher only. Optional cheats: health and Hero Power tested in game; GPL black screen found and fixed in the scratch test; cache identity, ShaderPrep progress, in-game preparation after a GPU change; waiting for the user's in-game confirmation).
+
+## Out of memory on a 16 GB laptop (2026-12-21): commit halved, tested in game (Vulkan, Windows); not committed
+
+A player (RTX 4060 Laptop 8 GB, 16 GB RAM) crashed as gameplay loaded: `vmaCreateBuffer ... failed: -2` in
+`new_chunk()` (`exec.c`, the 64 MB transient ring). VMA tries every compatible memory type before -2, system memory
+included, so VRAM was not the only thing full. Measured here (RTX 4060 8 GB, save loaded into Gerudo Desert, 1x):
+VRAM at most ~0.7 GB, shared GPU memory 3.3 GB (the guest heap imported for shader global memory), and ~15 GB
+committed by the process. 30 of that were blocks of exactly 256 MB: each guest thread's host stack (`kernel.c`
+`thread_start`). winpthreads passes the stack size to CreateThread as the commit size, so all 7.5 GB were committed.
+
+- `plat_thread_start` / `plat_thread_join` (`platform.h`): Windows creates the thread with
+  `STACK_SIZE_PARAM_IS_A_RESERVATION` (still 256 MB of room, backed as it grows); macOS / Linux / Android keep
+  pthreads as before. `KThread.host` is a `PlatThread`.
+- `vk_memory_report()` (`device.c`), from `VK_CHECK` on OUT_OF_DEVICE/HOST_MEMORY: each heap's use against its budget.
+  `VK_EXT_memory_budget` is enabled when present (VMA's budget flag), so on Windows these are the OS's numbers.
+- Tested: the same save route in a scratch data folder (`D:\memtest`, the release install's game code copied and
+  `Trirod.exe` relinked): committed ~7.0 GB instead of ~14.7 GB at the same point, VRAM / shared unchanged; the game
+  plays and draws normally (screenshot at frame 9000).
+- Not tested: the memory report on a real allocation failure; builds for macOS, Linux and Android; the player's laptop.
+  The rest of the ~7 GB (guest window 3.4 GB of which 3.2 GB is the heap, 1 GB and 0.6 GB host blocks) is unexplored.
 
 ## .nup packages (2026-12-18): PR #13 merged (e7fe808); a real base-game .nup imported, game not built or run from it
 

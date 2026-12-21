@@ -277,7 +277,14 @@ $(SETUP_EXE): $(LAUNCHER_OBJ)
 	    echo "Trirod-Launcher.exe must not link the renderer or game runtime libraries"; exit 1; fi
 	mv -f $(dir $@)link/$(notdir $@) $@
 
-$(B)/tools/%.o: runtime/tools/%.c runtime/tools/protocol.h $(RT_HDRS) $(GAMELIB_SRCS) Makefile
+# (TOOL_DEFS are compiled in: rebuilt when they change, as config.id does for the launcher. Without it, a version bump
+# alone left trbuild.exe with the previous build's version and GAMEBUILD_ID: v0.5.4's first package said v0.5.3.)
+$(B)/tools/defs.id: FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' '$(TRIROD_VERSION) $(GAMELIB_ID) $(GAMEBUILD_ID)' > $@.tmp
+	@if ! cmp -s $@.tmp $@ 2>/dev/null; then mv -f $@.tmp $@; else rm -f $@.tmp; fi
+
+$(B)/tools/%.o: runtime/tools/%.c runtime/tools/protocol.h $(RT_HDRS) $(GAMELIB_SRCS) Makefile $(B)/tools/defs.id
 	@mkdir -p $(dir $@)
 	$(CC) $(RTFLAGS) $(TOOL_DEFS) -c $< -o $@
 # (the .nup reader, with the zstd decoder it includes: third_party/zstd)

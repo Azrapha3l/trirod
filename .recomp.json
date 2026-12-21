@@ -1,0 +1,14 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "The Legend of Zelda: Echoes of Wisdom",
+  "system": "Switch",
+  "type": "recomp",
+  "status": "playable",
+  "targets": ["Windows"],
+  "approach": "Static recompilation of the game's ARM64 code to native code, with a Vulkan renderer",
+  "original": {"revision": "1.0.0", "serial": "01008CF01BAAC000"},
+  "launchers": [{"path": "recomplauncher.json"}],
+  "maintainers": [{"name": "Azrapha3l", "link": "https://github.com/Azrapha3l"}],
+  "links": [{"url": "https://github.com/Nycolazs/EoWRecomp", "label": "EoWRecomp, the project Trirod continues"}],
+  "notes": "Needs your own 1.0.0 game files and prod.keys; the 1.1.0 update is tested and works. No game files or keys are included."
+}

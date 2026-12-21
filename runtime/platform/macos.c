@@ -171,3 +171,22 @@ void plat_thread_core(int role) { (void)role; }
 void plat_frame_work(uint64_t busy_ns, uint64_t target_ns) { (void)busy_ns, (void)target_ns; }
 void plat_thread_name(const char *name) { pthread_setname_np(name); }
 uint64_t plat_thread_id(void) { uint64_t id = 0; pthread_threadid_np(NULL, &id); return id; }
+
+// (a pthread stack here is only reserved: pages are backed as the stack reaches them)
+bool plat_thread_start(PlatThread *t, void *(*fn)(void *), void *arg, uint64_t stack_size) {
+    pthread_t *p = malloc(sizeof *p);
+    if (!p) return false;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, (size_t)stack_size);
+    int r = pthread_create(p, &attr, fn, arg);
+    pthread_attr_destroy(&attr);
+    if (r) { free(p); return false; }
+    *t = (PlatThread)p;
+    return true;
+}
+
+void plat_thread_join(PlatThread t) {
+    pthread_join(*(pthread_t *)t, NULL);
+    free((pthread_t *)t);
+}

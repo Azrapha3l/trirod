@@ -433,3 +433,27 @@ void plat_thread_core(int role) { (void)role; }
 void plat_frame_work(uint64_t busy_ns, uint64_t target_ns) { (void)busy_ns, (void)target_ns; }
 void plat_thread_name(const char *name) { (void)name; }
 uint64_t plat_thread_id(void) { return (uint64_t)GetCurrentThreadId(); }
+
+typedef struct { void *(*fn)(void *); void *arg; } ThreadStart;
+static DWORD WINAPI thread_trampoline(void *p) {
+    ThreadStart s = *(ThreadStart *)p;
+    free(p);
+    s.fn(s.arg);
+    return 0;
+}
+
+// (not pthread_create: winpthreads passes the stack size to CreateThread as the commit size)
+bool plat_thread_start(PlatThread *t, void *(*fn)(void *), void *arg, uint64_t stack_size) {
+    ThreadStart *s = malloc(sizeof *s);
+    if (!s) return false;
+    s->fn = fn, s->arg = arg;
+    HANDLE h = CreateThread(NULL, (SIZE_T)stack_size, thread_trampoline, s, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!h) { free(s); return false; }
+    *t = (PlatThread)h;
+    return true;
+}
+
+void plat_thread_join(PlatThread t) {
+    WaitForSingleObject((HANDLE)t, INFINITE);
+    CloseHandle((HANDLE)t);
+}

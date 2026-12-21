@@ -37,6 +37,12 @@ void plat_sleep_until_ns(uint64_t t);      // precise wait for plat_now_ns() >= 
 void plat_thread_realtime(uint64_t period_ns);  // periodic timing thread (vsync): don't coalesce its timers
 void plat_thread_name(const char *name);       // the calling thread's name in profilers / top (15 chars at most)
 uint64_t plat_thread_id(void);                  // native host thread id (for correlation with ETW / WPA)
+// A thread running fn(arg) whose stack can grow to stack_size bytes, only reserved up front: Windows commits a
+// pthread's whole stack size (CreateThread without STACK_SIZE_PARAM_IS_A_RESERVATION), and the guest threads' 256 MB
+// stacks were 7.5 GB of commit, which a 16 GB laptop ran out of. false = not started.
+typedef uintptr_t PlatThread;
+bool plat_thread_start(PlatThread *t, void *(*fn)(void *), void *arg, uint64_t stack_size);
+void plat_thread_join(PlatThread t);  // waits for it to end and frees it
 // Where the calling thread should run (phones: the game's main thread and the render thread on the big cores); a
 // no-op elsewhere
 enum { PLAT_CORE_MAIN, PLAT_CORE_RENDER, PLAT_CORE_OTHER };

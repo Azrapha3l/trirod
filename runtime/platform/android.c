@@ -349,6 +349,25 @@ void plat_terminate(void) { _exit(0); }
 void plat_thread_name(const char *name) { pthread_setname_np(pthread_self(), name); }
 uint64_t plat_thread_id(void) { return (uint64_t)syscall(SYS_gettid); }
 
+// (a pthread stack here is only reserved: pages are backed as the stack reaches them)
+bool plat_thread_start(PlatThread *t, void *(*fn)(void *), void *arg, uint64_t stack_size) {
+    pthread_t *p = malloc(sizeof *p);
+    if (!p) return false;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, (size_t)stack_size);
+    int r = pthread_create(p, &attr, fn, arg);
+    pthread_attr_destroy(&attr);
+    if (r) { free(p); return false; }
+    *t = (PlatThread)p;
+    return true;
+}
+
+void plat_thread_join(PlatThread t) {
+    pthread_join(*(pthread_t *)t, NULL);
+    free((pthread_t *)t);
+}
+
 // Phones have one or two fast cores (the S20 FE's Snapdragon 865: cpu7 at 2.84 GHz, cpu4-6 at 2.42, cpu0-3 small) and
 // the game runs on one thread plus the render thread: those two get the big cores (see core_scan), the game's other
 // threads anything but the fastest. Cores by their top frequency. EOWRECOMP_AFFINITY=0: leave it to Android.

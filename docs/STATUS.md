@@ -1,8 +1,42 @@
 # Status
 
-Atualizado: 2026-12-26 (issue #11: fonts the engine refuses are skipped, next section; reproduced and fixed in game on Windows). Before: 2026-12-21 (guest thread stacks only reserved on Windows: 15 GB -> 7 GB committed, next section; released as v0.5.4, gamebuild_id 91ca63a0d9230381, update path from v0.5.3 not tried; Makefile now rebuilds the tools when TOOL_DEFS change). Before:
+Atualizado: 2026-12-27 (shader preparation is now required, in Setup and in the game; tested on Windows/Vulkan, not committed; issue #11 still crashes for pguilhon on v0.5.5, waiting for their Arial test, see the issue #11 section). Before: 2026-12-26 (issue #11: fonts the engine refuses are skipped; reproduced and fixed in game on Windows). Before: 2026-12-21 (guest thread stacks only reserved on Windows: 15 GB -> 7 GB committed, next section; released as v0.5.4, gamebuild_id 91ca63a0d9230381, update path from v0.5.3 not tried; Makefile now rebuilds the tools when TOOL_DEFS change). Before:
 2026-12-18 (PR #13 .nup merged; released as v0.5.3, gamebuild_id b5e80e2fd0e4e5ff, update path from v0.5.2 not tried). Before: 2026-12-17 (v0.5.2 released). Before: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
 D24S8 mapped to D32S8; tested on NVIDIA only, not committed). Before: 2026-11-27 (v0.4.3: RTX 5060 device loss in the Jabu-Jabu splash fixed - GLSL EXIT returns, tested in game. Before: player reports: update NSP without its base now explained instead of "prod.keys: check failed"; Chinese text fixed (zh-Hans / zh-Hant codes, per-type shared fonts), tested in game; launcher wording. Before: RecompLauncher support: `recomplauncher.json`, launcher `--prepare` / `--play`, `trbuild --keys`; checked outside RecompLauncher only. Optional cheats: health and Hero Power tested in game; GPL black screen found and fixed in the scratch test; cache identity, ShaderPrep progress, in-game preparation after a GPU change; waiting for the user's in-game confirmation).
+
+## Shader preparation required (2026-12-27): launcher and game; tested on Windows (Vulkan), not committed
+
+A v0.5.4 log from an RX 9060 XT player (RecompLauncher) reported glitches and frame skips. The log started with
+"no shader cache yet" and "no compatible pipeline recipes yet": no prepared shaders, so the game built all 746
+pipelines in play (stage libraries up to 2.2 s each on AMD, about 220 s in all). That showed as objects missing for up
+to 500 ms ("showing frames with N draws missing", up to 215) and the pace falling to 30 fps. Why their Setup produced
+no cache is unknown (asked: `trirod-install.json` and `logs\last-build.log`). Whatever the reason, the step could be
+cancelled, fail or be skipped and the game still counted as ready; the user asked that it never be skippable.
+
+- **Launcher** (`launcher_win.cpp`): a cancelled, failed or skipped `Trirod-ShaderPrep` fails the build and
+  `trirod-install.json` is not written (it is also RecompLauncher's "done" file). `shaders_state` (install file says
+  `prepared` for this runtime's gamebuild_id) gates the window's PLAY and `--play` (status 20). PREPARE SHADERS stays
+  available once the game is built ("Step 3"). `--prepare` on a built game with no prepared shaders runs only that step.
+- **Game** (`device.c`): when no cache prepared for this GPU / driver / scheme exists, Trirod.exe runs
+  Trirod-ShaderPrep before starting, every start until it finishes (no more "once per driver"), with no Esc / B skip
+  (`menu_progress_skippable`). Tool not found or failed: a dialog says why and the game exits with status 23
+  (`recomplauncher.json` names it). `EOWRECOMP_PREPARE_SHADERS=0` still starts without (debugging with scratch caches).
+- **Exit statuses:** the atexit handler ended every exit with status 0 (`plat_terminate` now takes the status), and the
+  address-range re-exec's first process exited 0 at once; it now waits for the second and returns its status. Before
+  this a launcher waiting on Trirod.exe could not see the game's own status.
+- **Tested** (Windows, RTX 4060, scratch install `D:\memtest`, v1.1.0):
+  - `--prepare` killed during ShaderPrep: no `trirod-install.json`, ShaderPrep ended with it, `--play` returned 20.
+  - `--prepare` again: "game already built; preparing its shaders", no translate / link, "Ready to play".
+  - Prepared cache: "using the shader cache prepared"; game runs.
+  - Empty cache, tools on PATH (as Play): "preparing shaders ... before the game starts", prepared in 71 s, then the
+    game ran; next start used that cache.
+  - Empty cache, Trirod.exe started by itself: dialog shown, OK -> status 23 seen by the process that was started.
+  - `EOWRECOMP_PREPARE_SHADERS=0`: starts without, as before.
+- **Not tested:** the launcher window's CANCEL button and its Step 3 text (same code path as the killed setup, not
+  seen on screen); the panel's new hint text and that Esc / B no longer skip it; inside RecompLauncher itself;
+  AMD; Linux / macOS / Android (no ShaderPrep there: they still build shaders in play, logged).
+- **Watch for:** a ShaderPrep that fails on some GPU now blocks play on that GPU until fixed (before, the game started
+  and built shaders in play). Ask for `logs\shaderprep-game.log` / `last-build.log` if a player reports status 23.
 
 ## Issue #11, crash at start in the font setup (2026-12-26): `pl.c` skips fonts the engine refuses; reproduced and fixed in game (Windows, Vulkan)
 

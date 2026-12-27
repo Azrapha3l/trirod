@@ -618,6 +618,6 @@ int main(int argc, char **argv) {
     tp_event("done");
     fflush(stdout);
     fflush(stderr);
-    plat_terminate();  // (as the game's exit: no DLL teardown waiting on driver threads)
+    plat_terminate(0);  // (as the game's exit: no DLL teardown waiting on driver threads)
     return 0;
 }

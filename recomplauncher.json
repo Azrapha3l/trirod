@@ -134,9 +134,10 @@
   ],
   "exit_codes": {
     "0": "ok",
-    "20": "The game isn't built for this version of TriRod yet. Press Set Up Again on the game's page.",
+    "20": "The game isn't fully set up for this version of TriRod yet (its build or shader preparation didn't finish). Press Set Up Again on the game's page.",
     "21": "Trirod.exe couldn't start. Press Set Up Again on the game's page to build it again.",
-    "22": "TriRod's own launcher window is open for this game. Close it, then press Play."
+    "22": "TriRod's own launcher window is open for this game. Close it, then press Play.",
+    "23": "TriRod's shaders aren't prepared for this graphics card and preparing them didn't finish. Press Set Up Again on the game's page."
   },
   "actions": [
     { "id": "open_saves", "label": "Open Save Folder", "open": "saves" },

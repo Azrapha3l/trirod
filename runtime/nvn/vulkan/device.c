@@ -281,16 +281,8 @@ void vk_checkpoint_report(void) {
 // the reason to <cache>/shaders-stale.txt; the launcher shows it and offers "Prepare shaders".
 #define PIPELINE_SCHEME 4
 static bool g_pc_prepared;  // the loaded cache was prepared by Trirod-ShaderPrep for this device and driver
-static bool g_prep_in_game;  // prepare_shaders_in_game: Setup prepared shaders before, but not for this GPU / driver
-static char g_prep_why[320], g_prep_key[160];
-
-// The device + driver + scheme an in-game preparation was last tried for (<cache>/prep-attempt.txt): finished, failed
-// or skipped, it is not started again by itself for the same ones (the launcher's notice and button remain).
-static void prep_attempt_key(char *out, size_t n) {
-    const VkPhysicalDeviceProperties *p = &g_vk.props;
-    int k = snprintf(out, n, "%d %u %u %u ", PIPELINE_SCHEME, p->vendorID, p->deviceID, p->driverVersion);
-    for (int i = 0; i < VK_UUID_SIZE && k + 2 < (int)n; i++) k += snprintf(out + k, n - k, "%02x", p->pipelineCacheUUID[i]);
-}
+static bool g_prep_in_game;  // prepare_shaders_in_game: no cache prepared for this GPU / driver / scheme
+static char g_prep_why[320];
 
 static void stale_note(const char *why) {
     char path[600];
@@ -331,27 +323,17 @@ static bool pipeline_cache_check(const void *data, size_t sz) {
     if (!g_headless) {
         if (use && !prepared) snprintf(why, sizeof why, "shaders were not prepared by Setup for this graphics card and driver");
         stale_note(g_pc_prepared ? NULL : why);
-        if (!g_pc_prepared)
-            LOG("[vk] %s: Setup's \"Prepare shaders\" builds them before Play; meanwhile the game builds them as it goes\n", why);
-        else LOG("[vk] using the shader cache prepared for %s\n", p->deviceName);
-        // Setup prepared shaders on this PC before (its report is there), but not for this GPU / driver / scheme: the
-        // game prepares them itself at start, once per device and driver (backend_init)
-        snprintf(path, sizeof path, "%s/shaderprep.json", vk_cache_dir());
-        struct stat st;
-        if (!g_pc_prepared && stat(path, &st) == 0) {
-            char last[160] = "";
-            snprintf(path, sizeof path, "%s/prep-attempt.txt", vk_cache_dir());
-            if ((f = fopen(path, "rb"))) {
-                if (!fgets(last, sizeof last, f)) last[0] = 0;
-                last[strcspn(last, "\r\n")] = 0;
-                fclose(f);
-            }
-            prep_attempt_key(g_prep_key, sizeof g_prep_key);
-            const char *e = getenv("EOWRECOMP_PREPARE_SHADERS");  // 0: never in game; 1: also when tried before
-            g_prep_in_game = e && *e ? atoi(e) != 0 && (atoi(e) == 1 || strcmp(last, g_prep_key)) : strcmp(last, g_prep_key) != 0;
-            snprintf(g_prep_why, sizeof g_prep_why, "%s", why);
-            if (!g_prep_in_game) LOG("[vk] in-game shader preparation already tried for this GPU and driver: not repeated\n");
-        }
+        if (g_pc_prepared) LOG("[vk] using the shader cache prepared for %s\n", p->deviceName);
+        // Not prepared for this GPU / driver / scheme (Setup's step cut short or skipped, Trirod.exe started by itself,
+        // another GPU chosen, a driver update): the game prepares them before it starts, every start until it is done
+        // (backend_init). Without them a cold cache meant hundreds of pipelines built in play: objects missing for up
+        // to a second and the frame rate falling to 30 (a v0.5.4 log from an RX 9060 XT, 2026-12-27).
+        // EOWRECOMP_PREPARE_SHADERS=0 (debugging with scratch caches): play without them, built as the game meets them.
+        const char *e = getenv("EOWRECOMP_PREPARE_SHADERS");
+        g_prep_in_game = !g_pc_prepared && !(e && *e && atoi(e) == 0);
+        snprintf(g_prep_why, sizeof g_prep_why, "%s", why);
+        if (!g_pc_prepared && !g_prep_in_game)
+            LOG("[vk] %s; EOWRECOMP_PREPARE_SHADERS=0: the game builds them as it goes\n", why);
     }
     return use;
 }
@@ -1121,6 +1103,8 @@ void vk_shaders_init(void);
 
 // exit() from any thread: let the GPU finish, keep the pipeline cache, then end the process without the DLL
 // teardown (driver / validation-layer threads can stall it for minutes while the game's threads still run).
+// atexit can't see exit()'s status: a status other than 0 is set here first (g_exit_status).
+static int g_exit_status;
 static void quick_exit_handler(void) {
     static int trace = -1;
     if (trace < 0) trace = getenv("EOWRECOMP_VK_TRACE") != NULL;
@@ -1137,7 +1121,7 @@ static void quick_exit_handler(void) {
     fflush(stdout);
     fflush(stderr);
 #if defined(_WIN32) || defined(__linux__)
-    plat_terminate();
+    plat_terminate(g_exit_status);
 #endif
 }
 
@@ -1222,11 +1206,12 @@ void vk_device_idle(void) {
     if (g_vk.dev) vkDeviceWaitIdle(g_vk.dev);
 }
 
-// ---- shader preparation in game, after a GPU or driver change (pipeline_cache_check decided: g_prep_in_game)
-// Setup runs Trirod-ShaderPrep before Play; choosing another GPU in the game's settings, or a driver update, leaves a
-// cache for the old one. Then the game runs the same tool itself before it starts (the game thread waits here, as
-// for the old startup warmup), shows its progress in the window (menu_set_progress) and merges the prepared cache into
-// its own. Esc / B ends the tool: the game starts and builds what it meets, as without preparation.
+// ---- shader preparation in game, when no prepared cache fits (pipeline_cache_check decided: g_prep_in_game)
+// Setup runs Trirod-ShaderPrep before Play; a preparation cut short, Trirod.exe started by itself, another GPU chosen in
+// the game's settings or a driver update leaves none for this GPU. Then the game runs the same tool itself before it
+// starts (the game thread waits here, as for the old startup warmup), shows its progress in the window
+// (menu_set_progress) and merges the prepared cache into its own. It is required: no skip, and when the tool can't be
+// found or doesn't finish the game says why and quits (status 23, recomplauncher.json) instead of starting without.
 #ifdef _WIN32
 // Is `exe` built with the same runtime as this game? ("Trirod-ShaderPrep <version> runtime <id> ..." from --version
 // against Trirod.exe.id, written beside the game when it was linked.) A data folder can hold a stale copy of the tool:
@@ -1290,33 +1275,37 @@ static bool merge_prepared_cache(void) {
     return ok;
 }
 
+#define EXIT_SHADERS_NOT_PREPARED 23
+static void shaders_not_prepared(const char *what) {
+    char msg[900];
+    snprintf(msg, sizeof msg, "TriRod can't start: the shaders for %s aren't prepared (%s), and %s.\n\n"
+             "Open Trirod Launcher and press PREPARE SHADERS (in RecompLauncher: Set Up Again), then play.",
+             g_vk.props.deviceName, g_prep_why, what);
+    LOG("[vk] %s\n", msg);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "TriRod", msg, NULL);
+    g_exit_status = EXIT_SHADERS_NOT_PREPARED;
+    exit(EXIT_SHADERS_NOT_PREPARED);
+}
+
 static void prepare_shaders_in_game(void) {
     if (!g_prep_in_game || g_headless) return;
-    char path[700], exe[1200], log[1200], title[200], detail[420] = "", text[320] = "", line[700];
-    snprintf(path, sizeof path, "%s/prep-attempt.txt", vk_cache_dir());  // (first: a crash doesn't retry every start)
-    FILE *f = fopen(path, "wb");
-    if (f) fprintf(f, "%s\n", g_prep_key), fclose(f);
+    char exe[1200], log[1200], title[200], detail[420] = "", text[320] = "", line[700];
     snprintf(log, sizeof log, "%s/logs", rt_data_root());
     mkdir(log, 0755);
-    if (!find_shaderprep(exe, sizeof exe)) {
-        LOG("[vk] %s; Trirod-ShaderPrep.exe not found (start the game with the launcher's Play): shaders are built "
-            "as the game meets them\n", g_prep_why);
-        return;
-    }
+    if (!find_shaderprep(exe, sizeof exe)) shaders_not_prepared("Trirod-ShaderPrep.exe, which prepares them, wasn't found");
     snprintf(log, sizeof log, "%s/logs", rt_data_root());
     mkdir(log, 0755);
     snprintf(log, sizeof log, "%s/logs/shaderprep-game.log", rt_data_root());
     const char *argv[] = {exe, "--data", rt_data_root(), NULL};
     PlatProc pr = plat_spawn(argv, log, false);
-    if (!pr) { LOG("[vk] could not start %s: shaders are built as the game meets them\n", exe); return; }
-    LOG("[vk] %s: preparing shaders for %s before the game starts (Esc / B skips; output in %s)\n", g_prep_why,
-        g_vk.props.deviceName, log);
+    if (!pr) shaders_not_prepared("Trirod-ShaderPrep.exe couldn't be started");
+    LOG("[vk] %s: preparing shaders for %s before the game starts (output in %s)\n", g_prep_why, g_vk.props.deviceName, log);
+    menu_progress_skippable(false);
     snprintf(title, sizeof title, "Preparing shaders for %s", g_vk.props.deviceName);
     snprintf(text, sizeof text, "Starting the shader preparation");
     float fraction = 0;
     long pos = 0;
     int code = -1;
-    bool skipped = false;
     uint64_t t0 = SDL_GetTicksNS();
     static const float black[4] = {0, 0, 0, 1};
     for (;;) {
@@ -1342,7 +1331,6 @@ static void prepare_shaders_in_game(void) {
                  (unsigned long long)(s % 60));
         menu_set_progress(title, detail, fraction);
         if (code >= 0) break;
-        if (menu_progress_skipped()) { plat_proc_kill(pr); skipped = true; break; }
         if (vk_frame_begin(black)) {
             menu_render((void *)vk_cmd(), g_vk.sc_extent.width, g_vk.sc_extent.height);
             vk_frame_end(NULL);
@@ -1350,17 +1338,22 @@ static void prepare_shaders_in_game(void) {
         SDL_Delay(33);
     }
     menu_set_progress(NULL, NULL, -1);
+    menu_progress_skippable(true);
     double secs = (SDL_GetTicksNS() - t0) / 1e9;
-    if (skipped) LOG("[vk] shader preparation skipped after %.0f s: shaders are built as the game meets them\n", secs);
-    else if (code == 0 && merge_prepared_cache()) {
-        g_pc_prepared = true;  // (saved with "prepared 1" at exit)
-        stale_note(NULL);
-        LOG("[vk] shaders prepared for %s in %.0f s\n", g_vk.props.deviceName, secs);
-    } else LOG("[vk] shader preparation ended with status %d after %.0f s (see %s): shaders are built as the game "
-               "meets them\n", code, secs, log);
+    if (code != 0 || !merge_prepared_cache()) {
+        char what[1400];
+        snprintf(what, sizeof what, "preparing them ended with status %d after %.0f s (log: %s)", code, secs, log);
+        shaders_not_prepared(what);
+    }
+    g_pc_prepared = true;  // (saved with "prepared 1" at exit)
+    stale_note(NULL);
+    LOG("[vk] shaders prepared for %s in %.0f s\n", g_vk.props.deviceName, secs);
 }
 #else
-static void prepare_shaders_in_game(void) {}
+// (only the Windows package has Trirod-ShaderPrep: elsewhere shaders are built as the game meets them)
+static void prepare_shaders_in_game(void) {
+    if (g_prep_in_game && !g_headless) LOG("[vk] %s: the game builds them as it goes\n", g_prep_why);
+}
 #endif
 
 // ---- the recorded complete pipelines, built before the game starts (as TOTK's "pipeline keys seen in play are built

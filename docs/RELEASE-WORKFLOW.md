@@ -175,15 +175,22 @@ was built by the game rather than prepared by Setup. The launcher shows that rea
 (or `Trirod-Launcher.exe --prepare-shaders`) runs only `Trirod-ShaderPrep` for the already-built game and clears the
 notice.
 
-**After a GPU or driver change.** If Setup prepared shaders on this PC before (`cache\shaderprep.json` exists) but
-the cache doesn't match the selected GPU, driver or scheme, `Trirod.exe` runs `Trirod-ShaderPrep` itself before the
-game starts. It looks for the tool on `PATH` (Play puts the install folder first), then beside the game, and accepts
-only a copy whose `--version` runtime ID matches `Trirod.exe.id`, so a stale copy in the data folder is not used:
+**Shader preparation is required.** Setup's last step (`Trirod-ShaderPrep`) can't be skipped: cancelled, failed or
+skipped (no usable Vulkan 1.3 device), the build fails and `trirod-install.json` is not written, so the launcher's PLAY
+stays off and RecompLauncher's Play returns status 20 until PREPARE SHADERS (or Set Up Again, which then runs only
+this step) finishes. Without it a cold cache meant hundreds of pipelines built in play: objects missing for up to a
+second at a time and the frame rate falling to 30 (a v0.5.4 log from an RX 9060 XT, 2026-12-27).
+
+**When `Trirod.exe` finds no prepared cache** (Setup's step cut short, the game started by itself, another GPU chosen,
+a driver update or a new pipeline scheme), it runs `Trirod-ShaderPrep` itself before the game starts, on every start
+until it finishes. It looks for the tool on `PATH` (Play puts the install folder first), then beside the game, and
+accepts only a copy whose `--version` runtime ID matches `Trirod.exe.id`, so a stale copy in the data folder is not
+used:
 - It shows a progress panel with the reason, phase counts, percentage and elapsed time, then merges the result into
-  its pipeline cache.
-- Esc, B or Back skips the preparation, and the game builds shaders as it meets them.
-- It runs once per device and driver (`cache\prep-attempt.txt`). `EOWRECOMP_PREPARE_SHADERS=0` never runs it;
-  `=1` also repeats it.
+  its pipeline cache. There is no skip; closing the window quits.
+- When the tool isn't found or doesn't finish, the game shows why and quits with status 23 (recomplauncher.json).
+- `EOWRECOMP_PREPARE_SHADERS=0` (debugging with scratch caches) starts without prepared shaders, built as the game
+  meets them.
 - Output goes to `logs\shaderprep-game.log`.
 - A data folder keeps one cache: switching back to the first GPU prepares again.
 

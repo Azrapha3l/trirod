@@ -256,7 +256,9 @@ static void append_arg(char *out, size_t cap, const char *a) {
     out[n] = 0;
 }
 
-// No exec() on Windows: start the new process with the same console / standard handles, then exit.
+// No exec() on Windows: start the new process with the same console / standard handles, wait for it and exit with its
+// status. (It exited 0 at once before: a launcher waiting on the process it started saw 0 whatever the game's own
+// status, such as 23 for shaders that couldn't be prepared, device.c.)
 void plat_exec(char *const argv[]) {
     STARTUPINFOW si = {.cb = sizeof si};
     PROCESS_INFORMATION pi;
@@ -275,8 +277,10 @@ void plat_exec(char *const argv[]) {
     }
     if (!ok) return;
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    ExitProcess(0);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    ExitProcess(code);
 }
 
 // ---- diagnostics
@@ -425,8 +429,8 @@ bool plat_remove_tree(const char *dir) {
     return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
 }
 
-// End the process at once, skipping DLL teardown (from an atexit handler, after flushing). Exit status 0.
-void plat_terminate(void) { TerminateProcess(GetCurrentProcess(), 0); }
+// End the process at once, skipping DLL teardown (from an atexit handler, after flushing).
+void plat_terminate(int status) { TerminateProcess(GetCurrentProcess(), (UINT)status); }
 
 // (phones only: runtime/platform/android.c)
 void plat_thread_core(int role) { (void)role; }

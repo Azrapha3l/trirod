@@ -1192,7 +1192,10 @@ static void write_install(const ToolsInfo &t, const std::string &shaders, const 
     write_file(g_paths.install_json(), s);
 }
 
-// Trirod-ShaderPrep (worker thread): never a failed build. What isn't prepared is built by the game when first drawn.
+// Trirod-ShaderPrep (worker thread): a required step. Shaders left to the game are built as they are first drawn,
+// and on a cold cache that is hundreds of pipelines in play: objects missing for up to a second at a time and the
+// frame rate falling to 30 (a v0.5.4 log from an RX 9060 XT whose setup had no shader cache: 746 pipelines built in
+// play, up to 2.4 s each). So cancelled, failed or skipped, the game is not ready to play (shaders_state).
 static void prepare_shaders(std::string &shaders, std::string &note) {
     shaders = "prepared";
     note.clear();
@@ -1200,27 +1203,48 @@ static void prepare_shaders(std::string &shaders, std::string &note) {
     std::lock_guard<std::mutex> l(g_mu);
     Step *s = step("shaders");
     if (r.exit == 0 && r.done) s->state = StepState::Done, s->progress = 1;
-    else if (g_cancel) s->state = StepState::Failed, s->note = "cancelled";
+    else if (g_cancel) shaders = "cancelled", s->state = StepState::Failed, s->note = "cancelled";
     else {
+        // (3: no usable Vulkan 1.3 device, which the game needs too)
         shaders = r.exit == 3 ? "skipped" : "failed";
-        note = r.exit == 3 ? r.skip : r.error;
-        s->state = r.exit == 3 ? StepState::Skipped : StepState::Warned;
-        s->note = (r.exit == 3 ? "Left to the game: " : "Not prepared (the game builds them when first drawn): ") + note;
+        note = r.exit == 3 ? r.skip : r.error.empty() ? "Trirod-ShaderPrep did not finish" : r.error;
+        s->state = StepState::Failed;
+        s->note = "Shaders not prepared: " + note;
     }
 }
 
-// "Prepare shaders": only the last step, for a game that is already built (another GPU or driver, or a cache from an
-// older build: the notice the game leaves in cache\shaders-stale.txt).
+// Why the game isn't ready to play for want of shaders ("" when they are prepared). trirod-install.json is written
+// only after a preparation that finished, so a cancelled one, a closed window or a failure leaves it missing.
+static std::string shaders_state(const ToolsInfo &tools) {
+    Json j;
+    if (!json_parse(read_file(g_paths.install_json()), j) || j["format"].str() != "trirod-install" ||
+        j["shaders"].str() != "prepared" || j["gamebuild_id"].str() != tools.gamebuild_id)
+        return "the shaders have not been prepared for this graphics card";
+    return "";
+}
+
+// The shader step's outcome for a build that is otherwise done: trirod-install.json when prepared, else the error
+// (and no trirod-install.json: RecompLauncher's setup step counts that file as done).
+static bool finish_shaders(const ToolsInfo &tools, const std::string &shaders, const std::string &note) {
+    if (shaders == "prepared") { write_install(tools, shaders, note); return true; }
+    DeleteFileW(widen(g_paths.install_json()).c_str());
+    std::lock_guard<std::mutex> l(g_mu);
+    g_error = shaders == "cancelled" ? "Preparing shaders was cancelled: press PREPARE SHADERS to finish setup"
+                                     : "Shaders were not prepared (" + note + "): the game is not ready to play";
+    return false;
+}
+
+// "Prepare shaders": only the last step, for a game that is already built (another GPU or driver, a cache from an
+// older build: the notice the game leaves in cache\shaders-stale.txt, or a preparation cut short).
 static void shaders_workflow() {
     open_build_log();
     ToolsInfo tools = read_tools();
     std::string shaders, note;
     set_status("Preparing shaders for this graphics card");
     prepare_shaders(shaders, note);
-    if (g_cancel) { set_status("Cancelled"); g_busy = false; return; }
-    if (build_state(tools).empty()) write_install(tools, shaders, note);
-    log_line(3, "shader preparation " + shaders);
-    set_status(shaders == "prepared" ? "Shaders prepared: ready to play" : "Shaders not prepared: the game builds them as it goes");
+    log_line(shaders == "prepared" ? 3 : 2, "shader preparation " + shaders);
+    bool ok = build_state(tools).empty() && finish_shaders(tools, shaders, note);
+    set_status(g_cancel ? "Cancelled" : ok ? "Shaders prepared: ready to play" : "Shaders not prepared");
     g_busy = false;
 }
 
@@ -1278,15 +1302,19 @@ static void workflow(bool update_first, Release rel) {
     }
     std::string shaders, note;
     prepare_shaders(shaders, note);
-    if (g_cancel) { set_status("Cancelled"); g_busy = false; return; }
     std::string state = build_state(tools);
-    if (!state.empty()) {
+    if (!state.empty() && !g_cancel) {
         fail_running("the build finished but " + state);
         set_status("The build failed");
         g_busy = false;
         return;
     }
-    write_install(tools, shaders, note);
+    if (!finish_shaders(tools, shaders, note)) {
+        log_line(2, "build done, shader preparation " + shaders + ": not ready to play");
+        set_status(g_cancel ? "Cancelled" : "Shaders not prepared");
+        g_busy = false;
+        return;
+    }
     log_line(3, "build complete");
     { std::lock_guard<std::mutex> l(g_mu); g_build_ok_once = true; }
     set_status("Ready to play");
@@ -1423,13 +1451,28 @@ static int prepare_mode(const std::string &source, const std::string &update, co
     open_build_log();
     if (g_config["source"].empty() && !file_exists(g_paths.extracted() + "\\exefs\\main"))
         return fail("no copy of the game was given, and no game files from an earlier setup are kept: pick your copy");
-    // Built by these tools from the same files: nothing to do (RecompLauncher runs this step after every release)
-    if (build_state(tools).empty() && file_exists(g_paths.install_json())) {
+    // Built by these tools from the same files: nothing to do (RecompLauncher runs this step after every release),
+    // or only the shaders when their preparation was cut short or failed (the step is required: prepare_shaders)
+    if (build_state(tools).empty()) {
         validate(g_config["source"], g_config["update"]);
         bool same = g_config["source"].empty() ? g_valid.ok : g_valid.ok && g_valid.extracted == "current";
-        if (same) {
+        if (same && shaders_state(tools).empty()) {
             log_line(3, "already built for these tools from " + (g_config["source"].empty() ? g_paths.extracted() : g_config["source"]));
             stdout_line("progress 1 Already built");
+            return 0;
+        }
+        if (same) {
+            log_line(3, "game already built; preparing its shaders");
+            std::string shaders, note;
+            g_busy = true;
+            prepare_shaders(shaders, note);
+            bool ok = finish_shaders(tools, shaders, note);
+            g_busy = false;
+            if (!ok) {
+                stdout_line("Full log: " + g_paths.logs() + "\\last-build.log");
+                return fail(g_error);
+            }
+            stdout_line("progress 1 Ready to play");
             return 0;
         }
     }
@@ -1464,8 +1507,8 @@ static int prepare_mode(const std::string &source, const std::string &update, co
 // RecompLauncher sees the session end (it backs up the saves then) and the game's exit status.
 static int play_mode() {
     if (!single_instance(0)) return PLAY_BUSY;
-    std::string state = build_state(read_tools());
-    if (!state.empty()) return PLAY_NOT_BUILT;
+    ToolsInfo tools = read_tools();
+    if (!build_state(tools).empty() || !shaders_state(tools).empty()) return PLAY_NOT_BUILT;
     std::wstring exe = widen(g_paths.game_exe());
     std::wstring cmd = L"\"" + exe + L"\"" + (g_console ? L" --console" : L"");
     std::wstring env = child_env();
@@ -1984,10 +2027,12 @@ int main(int argc, char **argv) {
         }
         // (the files change only through the tools: read again once a second while idle)
         static std::string built = build_state(tools);
+        static std::string shaders_missing = shaders_state(tools);
         static std::string stale;  // (cache\shaders-stale.txt: why the game found no prepared shaders for its GPU)
         if (!busy && SDL_GetTicks() - tools_read_at > 1000) {
             tools = read_tools();
             built = build_state(tools);
+            shaders_missing = shaders_state(tools);
             stale = file_exists(g_paths.shaders_stale()) ? read_file(g_paths.shaders_stale()) : "";
             while (!stale.empty() && (stale.back() == '\n' || stale.back() == '\r')) stale.pop_back();
             tools_read_at = SDL_GetTicks();
@@ -1998,9 +2043,11 @@ int main(int argc, char **argv) {
         std::string src = g_config["source"], upd = g_config["update"];
         bool val_current = val.done && val.for_source == src && val.for_update == upd;
         bool extraction_old = val_current && (val.extracted == "stale" || val.extracted == "incomplete");
-        bool ready = built.empty() && !extraction_old;
+        bool game_built = built.empty() && !extraction_old;  // (all but the shaders: PREPARE SHADERS can run)
+        bool ready = game_built && shaders_missing.empty();
         std::string not_ready = !built.empty() ? built
-                              : extraction_old ? "the extracted game files don't match the chosen ones: " + val.extracted_text : "";
+                              : extraction_old ? "the extracted game files don't match the chosen ones: " + val.extracted_text
+                              : shaders_missing;
         {   // (after a build, check again: the state shown must be the new extraction's)
             static bool was_busy;
             if (was_busy && !busy) start_validation(g_config["source"], g_config["update"]);
@@ -2015,7 +2062,7 @@ int main(int argc, char **argv) {
         // (extracted files alone can be rebuilt; with an update chosen too they can't: the update needs its base package)
         bool can_build = tools.present && (source_ok || (have_files && src.empty() && upd.empty()));
         if (auto_recompile && !busy && can_build) auto_recompile = false, start_workflow(false);
-        if (auto_shaders && !busy && ready) auto_shaders = false, start_shaders_workflow();
+        if (auto_shaders && !busy && game_built) auto_shaders = false, start_shaders_workflow();
         std::string headline = !status.empty() && !g_build_ok_once && !error.empty() ? status
                              : ready ? (need_update ? "An update is available" : "Ready to play")
                              : !tools.present ? (g_dev ? "Build the local package first (setup/build.ps1)" : "The tools need to be downloaded")
@@ -2024,6 +2071,7 @@ int main(int argc, char **argv) {
                                              : "Step 1: choose your base game (.nup, or .xci / .nsp with prod.keys next to it). "
                                                "Optional: add the v1.1.0 update with UPDATE NSP / NUP.")
                              : need_update ? "Update to install the latest version (" + not_ready + ")"
+                             : game_built ? "Step 3: press PREPARE SHADERS to finish setup. Then PLAY. (" + not_ready + ")"
                              : "Step 2: press BUILD GAME (it takes a while, once per version). Then PLAY. (" +
                                    not_ready + ")";
 
@@ -2102,7 +2150,7 @@ int main(int argc, char **argv) {
             const char *build_action = need_update ? "UPDATE" : "BUILD GAME";
             if (skin_button(build_action, "##recompile", 979, 336, 272, 63, sx, sy, !busy && (need_update || can_build), serif, 24))
                 start_workflow(need_update);
-            if (skin_button("PREPARE SHADERS", "##prepare-shaders", 1269, 336, 274, 63, sx, sy, !busy && ready, serif, 24,
+            if (skin_button("PREPARE SHADERS", "##prepare-shaders", 1269, 336, 274, 63, sx, sy, !busy && game_built, serif, 24,
                             IM_COL32(185, 249, 244, 255))) start_shaders_workflow();
         }
         if (need_update && ready) {

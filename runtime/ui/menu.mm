@@ -46,7 +46,7 @@ static std::atomic<bool> g_want_fullscreen_apply{false};
 static pthread_mutex_t g_prog_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_prog_title[160], g_prog_detail[320];
 static float g_prog_fraction = -1;
-static std::atomic<bool> g_prog_on{false}, g_prog_skip{false};
+static std::atomic<bool> g_prog_on{false}, g_prog_skip{false}, g_prog_can_skip{true};
 
 void menu_set_progress(const char *title, const char *detail, float fraction) {
     pthread_mutex_lock(&g_prog_lock);
@@ -58,6 +58,7 @@ void menu_set_progress(const char *title, const char *detail, float fraction) {
     g_prog_on = title != NULL;
 }
 bool menu_progress_skipped(void) { return g_prog_skip.load(); }
+void menu_progress_skippable(bool can) { g_prog_can_skip = can; }
 
 struct QEvent {
     enum { KEY, ANALOG, MOUSE_POS, MOUSE_BUTTON, WHEEL, TEXT } kind;
@@ -168,7 +169,8 @@ bool menu_handle_event(const SDL_Event *e) {
     if (g_prog_on.load()) {  // (the progress panel: Esc / B / Back skip it; nothing else reaches the menu meanwhile)
         if ((e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.scancode == SDL_SCANCODE_ESCAPE) ||
             (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
-             (e->gbutton.button == SDL_GAMEPAD_BUTTON_EAST || e->gbutton.button == SDL_GAMEPAD_BUTTON_BACK)))
+             (e->gbutton.button == SDL_GAMEPAD_BUTTON_EAST || e->gbutton.button == SDL_GAMEPAD_BUTTON_BACK)) &&
+            g_prog_can_skip.load())
             g_prog_skip = true;
         return e->type == SDL_EVENT_KEY_DOWN || e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
     }
@@ -1035,7 +1037,8 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
             ImGui::ProgressBar(fraction, ImVec2(-1, 0), pct);
         }
         ImGui::Spacing();
-        ImGui::TextDisabled("Esc / B: play now (shaders are then built while you play)");
+        if (g_prog_can_skip.load()) ImGui::TextDisabled("Esc / B: play now (shaders are then built while you play)");
+        else ImGui::TextDisabled("The game starts when this is done. Closing the window quits.");
         ImGui::End();
     }
 

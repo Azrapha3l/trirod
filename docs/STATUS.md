@@ -1,8 +1,35 @@
 # Status
 
-Atualizado: 2026-12-21 (guest thread stacks only reserved on Windows: 15 GB -> 7 GB committed, next section; released as v0.5.4, gamebuild_id 91ca63a0d9230381, update path from v0.5.3 not tried; Makefile now rebuilds the tools when TOOL_DEFS change). Before:
+Atualizado: 2026-12-26 (issue #11: fonts the engine refuses are skipped, next section; reproduced and fixed in game on Windows). Before: 2026-12-21 (guest thread stacks only reserved on Windows: 15 GB -> 7 GB committed, next section; released as v0.5.4, gamebuild_id 91ca63a0d9230381, update path from v0.5.3 not tried; Makefile now rebuilds the tools when TOOL_DEFS change). Before:
 2026-12-18 (PR #13 .nup merged; released as v0.5.3, gamebuild_id b5e80e2fd0e4e5ff, update path from v0.5.2 not tried). Before: 2026-12-17 (v0.5.2 released). Before: 2026-11-29 (AMD ShaderPrep "LLVM ERROR: out of memory": BRX jump tables read from c1; AMD recipes with
 D24S8 mapped to D32S8; tested on NVIDIA only, not committed). Before: 2026-11-27 (v0.4.3: RTX 5060 device loss in the Jabu-Jabu splash fixed - GLSL EXIT returns, tested in game. Before: player reports: update NSP without its base now explained instead of "prod.keys: check failed"; Chinese text fixed (zh-Hans / zh-Hant codes, per-type shared fonts), tested in game; launcher wording. Before: RecompLauncher support: `recomplauncher.json`, launcher `--prepare` / `--play`, `trbuild --keys`; checked outside RecompLauncher only. Optional cheats: health and Hero Power tested in game; GPL black screen found and fixed in the scratch test; cache identity, ShaderPrep progress, in-game preparation after a GPU change; waiting for the user's in-game confirmation).
+
+## Issue #11, crash at start in the font setup (2026-12-26): `pl.c` skips fonts the engine refuses; reproduced and fixed in game (Windows, Vulkan)
+
+Two reports (SketchyLos v0.5.1, pguilhon v0.5.4), the same crash: null + 0x38 in guest `f_700008ac1c` (v1.0.0; the
+second log has it at `f_700008b33c`), at the first character lookup the game makes (U+25A1, size 42).
+
+- **What the registers say:** x8 is the full glyph key (size 42, font 0, U+25A1), so `f_700008da70` did find the glyph
+  in font 0; the map lookup (`f_7000088080`) missed. The map's one entry has a larger key: U+25A1 had just been
+  registered under a later font. The same question got two answers.
+- **Likely cause:** font 0 (Standard) didn't load. The game ignores the errors of `nn::fontll::ScalableFontEngine`:
+  `SetFont(0)` fails, the engine stays on the font set last, and the second check of "font 0" really asks the fallback.
+  Reproduced by running the v1.0.0 sdk's font code in an emulator (Unicorn) with a Standard it refuses: first answer
+  font 1, second font 0. **Not confirmed on the reporters' PCs:** both logs are cut before Standard's `[pl]` line.
+- **Fix:** `font_problem()` in `runtime/hle/pl.c`: a font that isn't an sfnt, is cut short, lacks a table the engine
+  needs or has over 100 KB of the tables it copies (one 300 KB buffer for six fonts) is logged as skipped, with the
+  reason, and the next candidate is used, down to the shipped DejaVu Sans.
+- **Tested:** the old and new `pl.c` built in a test program (Linux gcc), their fonts given to the emulated engine:
+  Yu Gothic zeroed, without vhea, without cmap, or with a 320 KB fpgm failed before and passes now; so does Yu Gothic
+  and Arial all bad (DejaVu used). Undamaged Windows 11 fonts load as before; none of 283 real fonts was refused; 150
+  damaged files gave no sanitizer report.
+- **In game (Windows, v1.1.0, scratch data folder):** `EOWRECOMP_FONT` = Arial with its `cmap` tag renamed. v0.5.4's
+  runtime loads it as Standard and crashes at null + 0x38 in `f_700008b33c+d5`, the reporters' exact signature. With
+  this `pl.c` it is logged as skipped ("a required table is missing"), Yu Gothic is Standard, and the game plays
+  (screenshot in the opening dungeon). A normal start loads the same four Windows fonts as before.
+- **Not tested:** the reporters' PCs (which of their fonts was refused is still unknown), macOS (Hiragino) and Android.
+- **Next:** the reporters try the release; if it still crashes, the whole `eowrecomp.log` (the `[pl]` lines now say
+  which font was skipped and why).
 
 ## Out of memory on a 16 GB laptop (2026-12-21): commit halved, tested in game (Vulkan, Windows); not committed
 
@@ -62,11 +89,7 @@ and a launcher run choosing a `.nup`, in a scratch `--data` folder.
   v1.1.0); it appears once in `event/DekuMerchantBranchCommon.bfevfl`, set or tested unknown. `Ev_ChangeLink` is on in
   every v1.1.0 save: likely the firing rule (form gained before achievements, or loaded with it). Next: a traced
   session (`EOWRECOMP_ACH_TRACE=1`) making one smoothie, and ask the reporter when they got Swordfighter Form.
-- **Issue #11 (crash at start, v0.5.1):** guest `f_700008ac1c` sets up the font's alternate character U+25A1 at size
-  42; `f_700008e9f0` returns null because no font in the fallback list (`f_700008da70`) reports the glyph, and
-  `+0x38` of null is read. Every font `runtime/hle/pl.c` can pick has U+25A1; scratch boots with Arial as Standard and
-  with language `ko` didn't crash. Their `malgun.ttf` is a different version (13,457,164 bytes; here 13,459,196).
-  Needed from the reporter: the whole log (`[pl]` lines), game language, Windows edition, Malgun version.
+- **Issue #11 (crash at start):** the reading noted here (no font reports U+25A1) was wrong; see the 2026-12-26 section.
 
 ## Achievements (2026-11-29): working in game (Vulkan; v1.0.0 and v1.1.0), not committed
 

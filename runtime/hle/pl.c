@@ -11,6 +11,7 @@
 // 要读取 (2026-11-27, Yu Gothic).
 // .bfttf is the console's obfuscated TTF: 8-byte header (magic, size) then every u32 XORed with a fixed key.
 // .ttc collections get face 0 copied out as a standalone font (the game's font engine wants one sfnt).
+// A font the engine would refuse is skipped for the next one (font_problem): the game doesn't check the engine's errors.
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -64,8 +65,9 @@ static size_t bfttf_decode(uint8_t *d, size_t len) {
 static uint8_t *ttc_face0(const uint8_t *f, size_t len, size_t *out_len) {
     if (len < 16 || memcmp(f, "ttcf", 4)) return NULL;
     uint32_t o = be32(f + 12);
-    if (o + 12 > len) return NULL;
+    if ((size_t)o + 12 > len) return NULL;
     uint32_t nt = (uint32_t)f[o + 4] << 8 | f[o + 5];
+    if ((size_t)o + 12 + 16 * (size_t)nt > len) return NULL;
     size_t total = 12 + 16 * nt;
     for (uint32_t i = 0; i < nt; i++) total += (be32(f + o + 12 + 16 * i + 12) + 3) & ~3u;
     uint8_t *out = calloc(1, total);
@@ -85,6 +87,46 @@ static uint8_t *ttc_face0(const uint8_t *f, size_t len, size_t *out_len) {
     return out;
 }
 
+// Table `tag` of the font at d: its offset (0 if it isn't there) and, in *n, its size
+static uint32_t table_at(const uint8_t *d, const char *tag, uint32_t *n) {
+    uint32_t nt = (uint32_t)d[4] << 8 | d[5];
+    for (uint32_t i = 0; i < nt; i++) {
+        const uint8_t *e = d + 12 + 16 * i;
+        if (!memcmp(e, tag, 4)) { *n = be32(e + 12); return be32(e + 8); }
+    }
+    *n = 0;
+    return 0;
+}
+
+// Why the game's font engine (sdk nn::fontll::ScalableFontEngine) can't use this font, NULL if it can. The game
+// ignores LoadFont's and SetFont's errors and keeps asking whichever font was set last: with Standard refused, U+25A1
+// was registered under a fallback font, then looked up under font 0, and the null result crashed the game at start
+// (guest f_700008ac1c, null + 0x38; issue #11's signature). The rules are the engine's own, measured by running its
+// code on whole and damaged fonts: errors 403 (not an sfnt), 405 (a table missing) and 201 (out of memory).
+static const char *font_problem(const uint8_t *d, size_t len) {
+    static const char *const needed[] = {"cmap", "head", "hhea", "hmtx", "maxp", "name"};
+    static const char *const copied[] = {"OS/2", "cvt ", "fpgm", "gasp", "head", "hhea", "maxp", "name", "prep"};
+    if (len < 12) return "too short";
+    uint32_t ver = be32(d), nt = (uint32_t)d[4] << 8 | d[5], n;
+    if (ver != 0x00010000u && ver != 0x4F54544Fu) return "not a TrueType / OpenType font";  // sfnt 1.0 / OTTO
+    if (12 + 16 * (size_t)nt > len) return "cut short";
+    for (uint32_t i = 0; i < nt; i++) {
+        const uint8_t *e = d + 12 + 16 * i;
+        if ((uint64_t)be32(e + 8) + be32(e + 12) > len) return "cut short";
+    }
+    for (size_t i = 0; i < sizeof needed / sizeof *needed; i++)
+        if (!table_at(d, needed[i], &n)) return "a required table is missing";
+    if (ver == 0x4F54544Fu ? !table_at(d, "CFF ", &n) : !table_at(d, "glyf", &n) || !table_at(d, "loca", &n))
+        return "no outlines";
+    if (table_at(d, "vmtx", &n) && !table_at(d, "vhea", &n)) return "vmtx without vhea";
+    // The engine copies these tables of all six fonts into one 300 KB buffer. Standard is there twice (it serves
+    // NintendoExt too), so 100 KB each leaves room for the others; the Windows fonts below use 6-20 KB.
+    size_t total = 0;
+    for (size_t i = 0; i < sizeof copied / sizeof *copied; i++) { table_at(d, copied[i], &n); total += n; }
+    if (total > 100 * 1024) return "its hinting / name tables are too big for the game's font buffer";
+    return NULL;
+}
+
 static int load_one(const char *path, Font *ft) {
     size_t len;
     uint8_t *d = read_file(path, &len);
@@ -101,6 +143,8 @@ static int load_one(const char *path, Font *ft) {
         d = f0;
         len = l2;
     }
+    const char *why = font_problem(d, len);
+    if (why) { LOG("[pl] %s (%zu bytes): skipped, %s\n", path, len, why); free(d); return 0; }
     void *p = hle_alloc(len + 16);
     memcpy(p, d, len);
     free(d);
